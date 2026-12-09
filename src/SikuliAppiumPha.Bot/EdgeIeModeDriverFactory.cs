@@ -12,6 +12,9 @@ internal static class EdgeIeModeDriverFactory
 
     private static string? _extractedDriverDirectory;
 
+    public static bool HasEmbeddedDriver =>
+        Assembly.GetExecutingAssembly().GetManifestResourceInfo(EmbeddedDriverResourceName) is not null;
+
     public static IWebDriver Create(BotConfig config, string repoRoot)
     {
         var driverDirectory = ResolveDriverDirectory(config, repoRoot);
