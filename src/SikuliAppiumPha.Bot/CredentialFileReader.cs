@@ -26,7 +26,7 @@ internal static class CredentialFileReader
         {
             FileName = "notepad.exe",
             UseShellExecute = true,
-            ArgumentList = { credentialPath }
+            Arguments = "\"" + credentialPath.Replace("\"", "\\\"") + "\""
         });
 
         if (notepad is null)
@@ -46,7 +46,7 @@ internal static class CredentialFileReader
         if (!Uri.TryCreate(portalUrl, UriKind.Absolute, out var parsedUrl) ||
             (parsedUrl.Scheme != Uri.UriSchemeHttps && parsedUrl.Scheme != Uri.UriSchemeHttp))
         {
-            Array.Clear(password);
+            Array.Clear(password, 0, password.Length);
             throw new InvalidDataException(
                 $"The first line of '{fileName}' must be a valid HTTP or HTTPS portal URL.");
         }
@@ -175,7 +175,7 @@ internal sealed class PortalCredentials : IDisposable
 
     public string GetPasswordForLogin()
     {
-        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_disposed) throw new ObjectDisposedException(nameof(PortalCredentials));
         return new string(_password);
     }
 
@@ -184,7 +184,7 @@ internal sealed class PortalCredentials : IDisposable
         if (_disposed)
             return;
 
-        Array.Clear(_password);
+        Array.Clear(_password, 0, _password.Length);
         _password = [];
         _disposed = true;
     }
