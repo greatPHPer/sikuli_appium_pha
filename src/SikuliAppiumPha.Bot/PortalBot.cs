@@ -150,7 +150,7 @@ internal sealed class PortalBot
                             input.Click();
                             input.SendKeys(OpenQA.Selenium.Keys.Control + "a");
                             input.SendKeys(value);
-                            input.SendKeys(Keys.Tab);
+                            input.SendKeys(OpenQA.Selenium.Keys.Tab);
                             return true;
                         }
                         catch (WebDriverException)
