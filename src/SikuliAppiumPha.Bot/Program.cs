@@ -49,18 +49,35 @@ internal static class Program
             }
 
             var repoRoot = Directory.GetCurrentDirectory();
-            using var driver = EdgeIeModeDriverFactory.Create(config, repoRoot);
-            var bot = new PortalBot(config, driver, repoRoot);
+            IWebDriver? driver = null;
 
-            if (args.Any(a => a.Equals("--probe", StringComparison.OrdinalIgnoreCase)))
-                bot.Probe();
-            else
-                bot.Run();
+            try
+            {
+                driver = EdgeIeModeDriverFactory.Create(config, repoRoot);
+                var bot = new PortalBot(config, driver, repoRoot);
 
-            if (config.LeaveBrowserOpen)
-                Console.WriteLine("Browser left open for review. Close it manually when finished.");
+                if (args.Any(a => a.Equals("--probe", StringComparison.OrdinalIgnoreCase)))
+                    bot.Probe();
+                else
+                    bot.Run();
 
-            return 0;
+                if (config.LeaveBrowserOpen)
+                {
+                    Console.WriteLine("Review the completed portal session. Press Enter to close the browser and finish.");
+                    Console.ReadLine();
+                }
+
+                return 0;
+            }
+            finally
+            {
+                if (driver is not null)
+                {
+                    try { driver.Quit(); }
+                    catch (WebDriverException) { }
+                    driver.Dispose();
+                }
+            }
         }
         catch (Exception ex)
         {
