@@ -46,7 +46,7 @@ The bot uses Windows Shell automation to read the current folder path from the o
 - Do not put the credential text file inside the Git repository.
 - Never commit the file. Its default filename is included in `.gitignore`.
 - The credential values are not printed to the console or copied into diagnostics.
-- The bot does not save the username or password to `appsettings.json).
+- The bot does not save the username or password to `appsettings.json`.
 - The password is held in memory only while the bot runs and its character buffer is cleared when the credential object is disposed. Selenium's `SendKeys` API requires a managed string during entry, so no application can guarantee zero copies of that string inside the runtime.
 - If the password changes, edit line 3 of the local text file. No source-code change or rebuild is required. The URL and username can also be changed in lines 1 and 2.
 
