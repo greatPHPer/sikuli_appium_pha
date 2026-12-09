@@ -53,7 +53,7 @@ internal static class CredentialFileReader
 
         if (string.IsNullOrWhiteSpace(username) || password.Length == 0)
         {
-            Array.Clear(password);
+            Array.Clear(password, 0, password.Length);
             throw new InvalidDataException(
                 $"The second and third lines of '{fileName}' must contain a username and password.");
         }
