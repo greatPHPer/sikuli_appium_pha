@@ -1,4 +1,5 @@
 using System.Text.Json;
+using OpenQA.Selenium;
 
 namespace SikuliAppiumPha.Bot;
 
