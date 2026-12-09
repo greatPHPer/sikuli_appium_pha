@@ -1,0 +1,14 @@
+# Local secrets and machine-specific settings
+config/appsettings.json
+drivers/IEDriverServer.exe
+
+# Build output
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# Runtime output
+logs/
+artifacts/
