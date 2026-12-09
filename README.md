@@ -67,6 +67,7 @@ Then run:
 
 ~~~powershell
 dotnet restore
+dotnet build --configuration Release
 dotnet run --project src/SikuliAppiumPha.Bot -- --dry-run
 ~~~
 
