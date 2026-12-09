@@ -12,3 +12,6 @@ obj/
 # Runtime output
 logs/
 artifacts/
+
+# Local SAP credentials (never commit)
+Chennai_HMIURL_t00e13.txt
