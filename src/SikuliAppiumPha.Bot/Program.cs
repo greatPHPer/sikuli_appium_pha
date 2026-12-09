@@ -1,4 +1,3 @@
-using System.Text.Json;
 using OpenQA.Selenium;
 
 namespace SikuliAppiumPha.Bot;
@@ -31,12 +30,15 @@ internal static class Program
             config.Validate();
 
             var enabledPlants = config.Plants.Where(p => p.Enabled).ToList();
+            var execute = args.Any(a => a.Equals("--execute", StringComparison.OrdinalIgnoreCase));
+            var probe = args.Any(a => a.Equals("--probe", StringComparison.OrdinalIgnoreCase));
 
-            if (!args.Any(a => a.Equals("--execute", StringComparison.OrdinalIgnoreCase) ||
-                               a.Equals("--probe", StringComparison.OrdinalIgnoreCase)))
+            if (!execute && !probe)
             {
-                Console.WriteLine("DRY RUN — no browser will be opened and no controls will be clicked.");
-                Console.WriteLine($"Portal: {config.PortalUrl}");
+                Console.WriteLine("DRY RUN — no credential file is opened, no browser is opened and no controls are clicked.");
+                Console.WriteLine($"Credential source: {config.CredentialFileName} in the one open File Explorer folder");
+                Console.WriteLine("Credential layout: line 1 = URL, line 2 = username, line 3 = password");
+                Console.WriteLine("Credential values are not displayed or logged.");
                 Console.WriteLine($"Supplier: {config.Supplier}");
                 Console.WriteLine($"Planning date: {config.GetPlanningDate().ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture)}");
                 Console.WriteLine($"Selection: {config.SelectionMode} / {config.PlantScope}");
@@ -45,38 +47,43 @@ internal static class Program
                 foreach (var plant in enabledPlants)
                     Console.WriteLine($"  {plant.Code} / version {plant.Version} -> Sub{plant.Code.ToLowerInvariant()}-Daily Requirements.xls");
                 Console.WriteLine();
-                Console.WriteLine("Run with --probe to inspect the logged-in page, or --execute to run the reports.");
+                Console.WriteLine("Run with --probe to sign in and inspect the SAP page, or --execute to run reports.");
                 return 0;
             }
 
             var repoRoot = Directory.GetCurrentDirectory();
             IWebDriver? driver = null;
 
-            try
+            // Locate the credential file using the single open File Explorer folder,
+            // display that file in Notepad, and read the three lines without logging secrets.
+            using (var credentials = CredentialFileReader.LoadFromOpenExplorer(config.CredentialFileName))
             {
-                driver = EdgeIeModeDriverFactory.Create(config, repoRoot);
-                var bot = new PortalBot(config, driver, repoRoot);
-
-                if (args.Any(a => a.Equals("--probe", StringComparison.OrdinalIgnoreCase)))
-                    bot.Probe();
-                else
-                    bot.Run();
-
-                if (config.LeaveBrowserOpen)
+                try
                 {
-                    Console.WriteLine("Review the completed portal session. Press Enter to close the browser and finish.");
-                    Console.ReadLine();
+                    driver = EdgeIeModeDriverFactory.Create(config, repoRoot);
+                    var bot = new PortalBot(config, driver, repoRoot);
+
+                    if (probe)
+                        bot.Probe(credentials);
+                    else
+                        bot.Run(credentials);
+
+                    if (config.LeaveBrowserOpen)
+                    {
+                        Console.WriteLine("Review the SAP browser session. Press Enter to close the browser and finish.");
+                        Console.ReadLine();
+                    }
+
+                    return 0;
                 }
-
-                return 0;
-            }
-            finally
-            {
-                if (driver is not null)
+                finally
                 {
-                    try { driver.Quit(); }
-                    catch (WebDriverException) { }
-                    driver.Dispose();
+                    if (driver is not null)
+                    {
+                        try { driver.Quit(); }
+                        catch (WebDriverException) { }
+                        driver.Dispose();
+                    }
                 }
             }
         }
@@ -102,10 +109,10 @@ internal static class Program
     private static void PrintHelp()
     {
         Console.WriteLine("PHA Sub-Daily Requirements Bot");
-        Console.WriteLine("  (no arguments)  Print a dry-run plan; never clicks anything");
+        Console.WriteLine("  (no arguments)  Print a dry-run plan; never reads credentials or clicks anything");
         Console.WriteLine("  --dry-run        Print a dry-run plan");
-        Console.WriteLine("  --probe          Open Edge IE mode, wait for manual login, then inspect page controls");
-        Console.WriteLine("  --execute        Execute enabled plant reports");
+        Console.WriteLine("  --probe          Read credentials, sign in, and inspect SAP controls without running reports");
+        Console.WriteLine("  --execute        Read credentials, sign in, and execute enabled plant reports");
         Console.WriteLine("  --config <path>  Use a different JSON configuration file");
     }
 }
