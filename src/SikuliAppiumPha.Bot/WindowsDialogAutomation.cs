@@ -11,39 +11,58 @@ internal static class WindowsDialogAutomation
 
     public static void SaveExport(string targetPath, int waitSeconds, bool allowOverwrite)
     {
-        var dialog = WaitForWindowTitle("Save", TimeSpan.FromSeconds(Math.Max(10, waitSeconds)));
-        if (dialog == IntPtr.Zero)
+        var saveDialog = WaitForSaveDialog(TimeSpan.FromSeconds(Math.Max(10, waitSeconds)));
+        if (saveDialog == IntPtr.Zero)
         {
-            Console.WriteLine("Save As dialog was not detected.");
-            Console.WriteLine("If a SAP Java security prompt is visible, review it and approve only if expected.");
-            Console.WriteLine($"Complete the Save As dialog manually with this filename: {targetPath}");
+            Console.WriteLine("The SAP Save In / File Name dialog was not detected automatically.");
+            Console.WriteLine($"Please save the workbook into: {Path.GetDirectoryName(targetPath)}");
+            Console.WriteLine($"Use this exact filename: {Path.GetFileName(targetPath)}");
             Console.WriteLine("Press Enter after saving the export.");
             Console.ReadLine();
             return;
         }
 
-        SetForegroundWindow(dialog);
-        Thread.Sleep(300);
+        SetForegroundWindow(saveDialog);
+        Thread.Sleep(350);
 
-        // In the SAP Java Save As dialog, Alt+N focuses the File Name field.
+        var dialogText = GetWindowTreeText(saveDialog);
+        var expectedFolder = Path.GetFileName(Path.GetDirectoryName(targetPath)?.TrimEnd(Path.DirectorySeparatorChar) ?? "");
+        if (!string.IsNullOrWhiteSpace(expectedFolder) &&
+            !dialogText.Contains(expectedFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("The Save In folder does not appear to match the configured output folder.");
+            Console.WriteLine($"Expected folder: {Path.GetDirectoryName(targetPath)}");
+            Console.WriteLine("Navigate to that folder in the file chooser, enter the filename below, and save:");
+            Console.WriteLine(Path.GetFileName(targetPath));
+            Console.WriteLine("Press Enter only after the file is saved.");
+            Console.ReadLine();
+            return;
+        }
+
+        // This is the Java/SAP Save In dialog shown in the recording.
+        // Alt+N focuses the File Name field; only the filename is entered because
+        // the dialog's current folder is verified separately above.
         SendKeys.SendWait("%n");
         SendKeys.SendWait("^a");
-        SendKeys.SendWait(EscapeSendKeys(targetPath));
+        SendKeys.SendWait(EscapeSendKeys(Path.GetFileName(targetPath)));
         SendKeys.SendWait("{ENTER}");
 
         var deadline = DateTime.UtcNow.AddSeconds(Math.Max(15, waitSeconds));
         while (DateTime.UtcNow < deadline)
         {
-            var overwriteDialog = FindWindowTitle("Save File As");
-            if (overwriteDialog != IntPtr.Zero)
+            var overwrite = FindOverwriteConfirmation();
+            if (overwrite != IntPtr.Zero)
             {
-                var message = GetWindowTreeText(overwriteDialog);
-                if (message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
-                    message.Contains("replace the file", StringComparison.OrdinalIgnoreCase))
+                if (allowOverwrite)
                 {
-                    ClickChildButton(overwriteDialog, allowOverwrite ? "Yes" : "No");
-                    if (!allowOverwrite)
-                        throw new IOException("The target export already exists; overwrite was blocked.");
+                    if (!ClickChildButton(overwrite, "Yes"))
+                        throw new IOException("The overwrite confirmation was detected, but its Yes button could not be selected.");
+                    Console.WriteLine("Confirmed replacement after creating a backup of the old export.");
+                }
+                else
+                {
+                    ClickChildButton(overwrite, "No");
+                    throw new IOException("SAP asked to replace an existing export. The bot selected No to preserve the existing file.");
                 }
             }
 
@@ -53,39 +72,96 @@ internal static class WindowsDialogAutomation
             Thread.Sleep(300);
         }
 
-        Console.WriteLine("Automatic Save As did not verify the export.");
-        Console.WriteLine($"Please confirm the file has been saved to: {targetPath}");
-        Console.WriteLine("Press Enter to continue after checking the file.");
+        Console.WriteLine("The export file was not verified automatically.");
+        Console.WriteLine($"Please check: {targetPath}");
+        Console.WriteLine("Press Enter only after confirming the file exists and is complete.");
         Console.ReadLine();
     }
 
     public static void DismissKnownExcelPrompts()
     {
-        // Dismiss only the exact warning seen in the recording, and choose No.
-        var excelWarning = FindWindowWithTitleAndText("Microsoft Excel", "file format and extension");
-        if (excelWarning != IntPtr.Zero)
+        // Wait briefly for the exact file-format warning shown after opening the exported workbook.
+        var warningDeadline = DateTime.UtcNow.AddSeconds(8);
+        while (DateTime.UtcNow < warningDeadline)
         {
-            if (ClickChildButton(excelWarning, "No"))
-                Console.WriteLine("Dismissed the Excel extension warning with No.");
+            var excelWarning = FindWindowWithTitleAndText("Microsoft Excel", "file format and extension");
+            if (excelWarning != IntPtr.Zero)
+            {
+                if (ClickChildButton(excelWarning, "No"))
+                    Console.WriteLine("Dismissed the Excel extension warning with No.");
+                break;
+            }
+
+            Thread.Sleep(250);
         }
 
-        // The recording also showed the Office activation notice; Close only dismisses that notice.
+        // Close only the Office activation notice visible in the recording; do not alter activation settings.
         var activation = FindWindowTitle("Microsoft Office Activation Wizard");
         if (activation != IntPtr.Zero && ClickChildButton(activation, "Close"))
             Console.WriteLine("Closed the Office activation notice.");
     }
 
-    private static IntPtr WaitForWindowTitle(string contains, TimeSpan timeout)
+    private static IntPtr WaitForSaveDialog(TimeSpan timeout)
     {
         var until = DateTime.UtcNow + timeout;
         while (DateTime.UtcNow < until)
         {
-            var window = FindWindowTitle(contains);
-            if (window != IntPtr.Zero)
-                return window;
+            var dialog = FindSaveDialog();
+            if (dialog != IntPtr.Zero)
+                return dialog;
             Thread.Sleep(250);
         }
         return IntPtr.Zero;
+    }
+
+    private static IntPtr FindSaveDialog()
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((hWnd, _) =>
+        {
+            if (!IsWindowVisible(hWnd))
+                return true;
+
+            var text = GetWindowTreeText(hWnd);
+            var hasSaveIn = text.Contains("Save In:", StringComparison.OrdinalIgnoreCase) ||
+                            text.Contains("Save in:", StringComparison.OrdinalIgnoreCase);
+            var hasFileName = text.Contains("File Name:", StringComparison.OrdinalIgnoreCase) ||
+                              text.Contains("File name:", StringComparison.OrdinalIgnoreCase);
+            var hasSaveButton = HasChildButton(hWnd, "Save");
+
+            if (hasSaveIn && hasFileName && hasSaveButton)
+            {
+                found = hWnd;
+                return false;
+            }
+
+            return true;
+        }, IntPtr.Zero);
+
+        return found;
+    }
+
+    private static IntPtr FindOverwriteConfirmation()
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows((hWnd, _) =>
+        {
+            if (!IsWindowVisible(hWnd))
+                return true;
+
+            var text = GetWindowTreeText(hWnd);
+            if (text.Contains("already exists", StringComparison.OrdinalIgnoreCase) &&
+                text.Contains("replace the file", StringComparison.OrdinalIgnoreCase) &&
+                HasChildButton(hWnd, "Yes") &&
+                HasChildButton(hWnd, "No"))
+            {
+                found = hWnd;
+                return false;
+            }
+
+            return true;
+        }, IntPtr.Zero);
+        return found;
     }
 
     private static IntPtr FindWindowTitle(string contains)
@@ -127,6 +203,24 @@ internal static class WindowsDialogAutomation
         return found;
     }
 
+    private static bool HasChildButton(IntPtr parent, string buttonText)
+    {
+        var found = false;
+        EnumChildWindows(parent, (hWnd, _) =>
+        {
+            var className = GetClassNameValue(hWnd);
+            var text = GetWindowTextValue(hWnd);
+            if (className.Equals("Button", StringComparison.OrdinalIgnoreCase) &&
+                text.Trim().Equals(buttonText, StringComparison.OrdinalIgnoreCase))
+            {
+                found = true;
+                return false;
+            }
+            return true;
+        }, IntPtr.Zero);
+        return found;
+    }
+
     private static bool ClickChildButton(IntPtr parent, string buttonText)
     {
         IntPtr target = IntPtr.Zero;
@@ -146,6 +240,7 @@ internal static class WindowsDialogAutomation
         if (target == IntPtr.Zero)
             return false;
 
+        SetForegroundWindow(parent);
         SendMessage(target, BmClick, IntPtr.Zero, IntPtr.Zero);
         return true;
     }
