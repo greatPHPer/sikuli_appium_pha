@@ -16,15 +16,19 @@ internal static class Program
                 return 0;
             }
 
-            var configPath = GetOption(args, "--config")
-                ?? Path.Combine(Environment.CurrentDirectory, "config", "appsettings.json");
+            var explicitConfigPath = GetOption(args, "--config");
+            var configPath = explicitConfigPath is not null
+                ? Path.GetFullPath(explicitConfigPath)
+                : FindOptionalConfigPath();
 
-            if (!File.Exists(configPath))
+            if (explicitConfigPath is not null && !File.Exists(configPath))
             {
                 Console.Error.WriteLine($"Configuration not found: {configPath}");
-                Console.Error.WriteLine("Copy config/appsettings.example.json to config/appsettings.json first.");
                 return 2;
             }
+
+            if (!File.Exists(configPath))
+                Console.WriteLine("Using embedded default configuration; no external appsettings.json is required.");
 
             var config = BotConfig.Load(configPath);
             config.Validate();
@@ -39,6 +43,9 @@ internal static class Program
                 Console.WriteLine($"Credential source: {config.CredentialFileName} in the one open File Explorer folder");
                 Console.WriteLine("Credential layout: line 1 = URL, line 2 = username, line 3 = password");
                 Console.WriteLine("Credential values are not displayed or logged.");
+                Console.WriteLine($"Bundled IE driver: {(EdgeIeModeDriverFactory.HasEmbeddedDriver ? "included" : "MISSING")}");
+                if (!EdgeIeModeDriverFactory.HasEmbeddedDriver)
+                    throw new InvalidOperationException("This executable does not contain the bundled IEDriverServer.");
                 Console.WriteLine($"Supplier: {config.Supplier}");
                 Console.WriteLine($"Planning date: {config.GetPlanningDate().ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture)}");
                 Console.WriteLine($"Selection: {config.SelectionMode} / {config.PlantScope}");
@@ -84,6 +91,8 @@ internal static class Program
                         catch (WebDriverException) { }
                         driver.Dispose();
                     }
+
+                    EdgeIeModeDriverFactory.CleanupExtractedDriver();
                 }
             }
         }
@@ -96,6 +105,20 @@ internal static class Program
             Console.Error.WriteLine(ex.ToString());
             return 1;
         }
+    }
+
+    private static string FindOptionalConfigPath()
+    {
+        var candidates = new[]
+        {
+            Path.Combine(Environment.CurrentDirectory, "config", "appsettings.json"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "appsettings.json"),
+            Path.Combine(Environment.CurrentDirectory, "appsettings.json"),
+            Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "appsettings.json")
+        };
+
+        return candidates.FirstOrDefault(File.Exists)
+            ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "config", "appsettings.json");
     }
 
     private static string? GetOption(string[] args, string name)
@@ -115,6 +138,6 @@ internal static class Program
         Console.WriteLine("  --dry-run        Print a dry-run plan");
         Console.WriteLine("  --probe          Read credentials, sign in, and inspect SAP controls without running reports");
         Console.WriteLine("  --execute        Read credentials, sign in, and execute enabled plant reports");
-        Console.WriteLine("  --config <path>  Use a different JSON configuration file");
+        Console.WriteLine("  --config <path>  Optional external JSON configuration override");
     }
 }
