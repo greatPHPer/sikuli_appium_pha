@@ -18,6 +18,6 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Restore
-        run: dotnet restore src/SikuliAppiumPha.Bot/SikuliAppiumPha.Bot.csproj
+        run: dotnet restore
       - name: Build
-        run: dotnet build src/SikuliAppiumPha.Bot/SikuliAppiumPha.Bot.csproj --configuration Release --no-restore
+        run: dotnet build --configuration Release --no-restore
