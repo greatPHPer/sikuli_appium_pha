@@ -90,8 +90,10 @@ internal static class Program
         catch (Exception ex)
         {
             Console.Error.WriteLine();
-            Console.Error.WriteLine("BOT STOPPED: " + ex.Message);
-            Console.Error.WriteLine(ex.GetType().Name);
+            Console.Error.WriteLine("BOT STOPPED:");
+            // Include inner exceptions and stack details so runtime assembly-loading
+            // failures can be diagnosed without exposing credential values.
+            Console.Error.WriteLine(ex.ToString());
             return 1;
         }
     }
