@@ -247,8 +247,12 @@ internal sealed class PortalBot
         return element.Text ?? "";
     }
 
-    private static string Normalize(string value) =>
-        Regex.Replace(value ?? "", @"\s+", " ").Trim();
+    private static string Normalize(string value)
+    {
+        var collapsed = Regex.Replace(value ?? "", @"\s+", " ").Trim();
+        // SAP GUI labels can render with or without spaces inside parentheses.
+        return Regex.Replace(collapsed, @"\s*([()])\s*", "$1");
+    }
 
     private bool TryInAnyFrame(Func<bool> action)
     {
