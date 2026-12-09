@@ -13,11 +13,54 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up .NET SDK
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+
       - name: Restore
         run: dotnet restore
-      - name: Build .NET Framework 4.8
+
+      - name: Build bundled .NET Framework 4.8 executable
         run: dotnet build --configuration Release --no-restore
+
+      - name: Verify one-file distribution
+        shell: pwsh
+        run: |
+          $sourceExe = "src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe"
+          if (-not (Test-Path $sourceExe)) {
+            throw "Build did not produce $sourceExe"
+          }
+
+          $outputDirectory = "artifacts\single-exe"
+          if (Test-Path $outputDirectory) {
+            Remove-Item $outputDirectory -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
+
+          Copy-Item $sourceExe (Join-Path $outputDirectory "SikuliAppiumPha.Bot.exe")
+
+          Push-Location $outputDirectory
+          try {
+            & ".\SikuliAppiumPha.Bot.exe" --dry-run
+            if ($LASTEXITCODE -ne 0) {
+              throw "The executable did not pass its isolated dry-run test."
+            }
+          }
+          finally {
+            Pop-Location
+          }
+
+          $files = @(Get-ChildItem $outputDirectory -File)
+          if ($files.Count -ne 1 -or $files[0].Name -ne "SikuliAppiumPha.Bot.exe") {
+            throw "The distribution folder must contain exactly one EXE file."
+          }
+
+      - name: Upload standalone EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: PHA-SAP-Bot-Windows-single-exe
+          path: artifacts/single-exe/SikuliAppiumPha.Bot.exe
+          if-no-files-found: error
+          retention-days: 30
