@@ -88,7 +88,7 @@ The browser opens to the portal. Sign in manually, return to the console, and pr
 
 ## Export handling
 
-The SAP export opens a native Save As dialog. The bot enters the full configured output path and verifies that the file exists before continuing. If the native dialog cannot be identified on a particular Java runtime, the bot pauses and asks you to complete that Save As dialog manually.
+The SAP export opens the Java Save In file chooser shown in the recording. The bot checks that its current folder matches the configured output folder, enters the per-plant filename in the File Name field, and verifies that the resulting file exists. If the dialog or folder cannot be identified on a particular Java runtime, the bot pauses and asks you to select the output folder and save the exact filename manually.
 
 The recording shows an Excel warning that the `.xls` extension does not match the downloaded file format. The bot selects **No** for that exact warning, matching the demonstrated safe choice. It also dismisses the Office activation notice's **Close** button if that notice appears; it does not change any Office activation settings.
 
