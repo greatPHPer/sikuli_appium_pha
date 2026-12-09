@@ -148,7 +148,7 @@ internal sealed class PortalBot
                                 continue;
 
                             input.Click();
-                            input.SendKeys(Keys.Control + "a");
+                            input.SendKeys(OpenQA.Selenium.Keys.Control + "a");
                             input.SendKeys(value);
                             input.SendKeys(Keys.Tab);
                             return true;
