@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Web.Script.Serialization;
 
 namespace SikuliAppiumPha.Bot;
@@ -18,9 +19,30 @@ internal sealed class BotConfig
     public int WaitSeconds { get; set; } = 35;
     public List<PlantJob> Plants { get; set; } = [];
 
+    private const string EmbeddedDefaultsResource = "SikuliAppiumPha.Bot.DefaultAppSettings.json";
+
     public static BotConfig Load(string path)
     {
-        var json = File.ReadAllText(path);
+        string json;
+
+        if (File.Exists(path))
+        {
+            json = File.ReadAllText(path);
+        }
+        else
+        {
+            using var stream = Assembly.GetExecutingAssembly()
+                .GetManifestResourceStream(EmbeddedDefaultsResource);
+
+            if (stream is null)
+                throw new FileNotFoundException(
+                    "The configuration file is missing and embedded defaults were not found.",
+                    path);
+
+            using var reader = new StreamReader(stream);
+            json = reader.ReadToEnd();
+        }
+
         var serializer = new JavaScriptSerializer
         {
             MaxJsonLength = 1024 * 1024
