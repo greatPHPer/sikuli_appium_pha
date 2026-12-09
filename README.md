@@ -2,28 +2,38 @@
 
 A Windows desktop C# automation runner for the Hyundai SAP WebGUI workflow shown in the supplied recording.
 
-## Target operating system and runtime
+## Standalone Windows executable
 
-- Windows 10 (x64)
-- .NET Framework 4.8
-- Microsoft Edge configured for IE mode for the Hyundai SAP portal
-- Selenium Internet Explorer Driver (`IEDriverServer.exe`) version 4.0.0.0 or later
-- .NET 10 SDK is used by the build commands and GitHub Actions; the built application runs on .NET Framework 4.8, not the .NET 10 runtime.
+The distributable is a **single file**:
 
-.NET Framework 4.8 is included in Windows 10 May 2019 Update and later. On older Windows 10 releases, install the .NET Framework 4.8 runtime first. See Microsoft's [Windows .NET Framework installation matrix](https://learn.microsoft.com/en-us/dotnet/framework/install/on-windows-10).
+`SikuliAppiumPha.Bot.exe`
 
-Selenium.WebDriver 4.54.0 supports .NET Framework 4.6.2 and later:
-https://www.nuget.org/packages/Selenium.WebDriver/4.54.0
+The executable bundles:
+- The bot and its managed Selenium/.NET package dependencies.
+- The default report configuration.
+- The 32-bit Selenium Internet Explorer Driver 4.14.0 executable. The bot extracts this driver to a unique temporary directory only while it runs, then attempts to remove that directory when it exits.
 
-Microsoft's instructions for automating Edge IE mode:
-https://learn.microsoft.com/en-us/microsoft-edge/webdriver/ie-mode
+No app DLLs, `.exe.config`, `appsettings.json`, or `drivers` folder are required beside the EXE for the default workflow. An optional external `appsettings.json` can override the embedded defaults.
 
-Selenium downloads (including IEDriverServer):
-https://www.selenium.dev/downloads/
+**Windows components that remain external:** Microsoft Edge must be installed and configured for IE mode for the SAP portal. The application targets .NET Framework 4.8, which is included with Windows 10 May 2019 Update and later, and with current Windows 11 releases. The .NET SDK is needed only if building from source; it is not needed to run the EXE on a machine with the required Windows framework installed.
+
+The package is built for Windows x86 and uses the 32-bit IEDriverServer. Selenium recommends the 32-bit IE driver for IE-mode automation:
+https://www.selenium.dev/documentation/webdriver/browsers/internet_explorer/
+
+## Download the single EXE
+
+GitHub Actions builds and verifies the executable after each push to `main`.
+
+1. Open the repository's **Actions** tab.
+2. Select the latest successful **Build Windows 10 C# bot** run.
+3. Download the artifact named **PHA-SAP-Bot-Windows-single-exe**.
+4. Extract the artifact ZIP; it contains only `SikuliAppiumPha.Bot.exe`.
+
+The workflow tests the EXE from a clean folder containing no supporting files and runs its `--dry-run` mode before publishing the artifact.
 
 ## Credential-file sign-in
 
-The bot reads credentials from this local text file:
+The bot intentionally continues to read credentials from a separate local text file:
 
 `Chennai_HMIURL_t00e13.txt`
 
@@ -42,11 +52,10 @@ The file must contain these three lines, in this exact order:
 The bot uses Windows Shell automation to read the current folder path from the one open File Explorer window. It does not rely on Alt+Tab or taskbar coordinates. It opens the credential file in Notepad so the operator can see which file is being used, then reads the three lines from disk.
 
 **Security precautions:**
-
-- Do not put the credential text file inside the Git repository.
-- Never commit the file. Its default filename is included in `.gitignore`.
+- Keep the credential text file outside the executable and outside the Git repository.
+- Never commit or upload the file.
 - The credential values are not printed to the console or copied into diagnostics.
-- The bot does not save the username or password to `appsettings.json`.
+- The bot does not save the username or password into its embedded configuration.
 - The password is held in memory only while the bot runs and its character buffer is cleared when the credential object is disposed. Selenium's `SendKeys` API requires a managed string during entry, so no application can guarantee zero copies of that string inside the runtime.
 - If the password changes, edit line 3 of the local text file. No source-code change or rebuild is required. The URL and username can also be changed in lines 1 and 2.
 
@@ -72,7 +81,7 @@ The five plant/version pairs visible in the recording are:
 | HEF2 | 00 | `Subhef2-Daily Requirements.xls` |
 | HEF3 | 00 | `Subhef3-Daily Requirements.xls` |
 
-The folder view also showed existing `HVF5` and `HEF5` export files, but those two report runs were not demonstrated. They remain disabled in the sample configuration.
+The folder view also showed existing `HVF5` and `HEF5` export files, but those two report runs were not demonstrated. They remain disabled in the embedded sample configuration.
 
 ## Safety exclusions and export behavior
 
@@ -84,51 +93,24 @@ The folder view also showed existing `HVF5` and `HEF5` export files, but those t
 - If `overwriteExisting` is enabled, the bot creates a timestamped backup before accepting an overwrite.
 - The exact Excel warning shown in the recording (the `.xls` extension does not match the file format) is handled by choosing **No**, matching the demonstrated safe choice.
 
-## Setup on Windows 10
+## Run the standalone EXE
 
-Clone the repository and enter its folder:
+1. Extract `SikuliAppiumPha.Bot.exe` from the downloaded artifact ZIP to a folder of your choice.
+2. Open exactly one File Explorer window in the folder containing `Chennai_HMIURL_t00e13.txt`; close any other Explorer windows.
+3. Open PowerShell in the EXE's folder and run the dry run:
 
 ~~~powershell
-git clone https://github.com/greatPHPer/sikuli_appium_pha.git
-cd sikuli_appium_pha
+.\SikuliAppiumPha.Bot.exe --dry-run
 ~~~
 
-Create the local configuration and driver folder:
+Dry-run does not open File Explorer, Notepad, the browser, or the credential file. It displays the embedded report plan and confirms whether the IE driver is embedded; it never prints credential values.
+
+### First live test: sign-in and page probe
+
+After a successful dry run, run:
 
 ~~~powershell
-Copy-Item config/appsettings.example.json config/appsettings.json
-New-Item -ItemType Directory -Force drivers | Out-Null
-~~~
-
-Place `IEDriverServer.exe` in the `drivers` folder.
-
-Restore and build the solution:
-
-~~~powershell
-dotnet restore
-dotnet build --configuration Release
-~~~
-
-The executable is created at:
-
-`src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe`
-
-## First test: dry run
-
-From the repository root:
-
-~~~powershell
-.\src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe --dry-run
-~~~
-
-Dry-run does not open File Explorer, Notepad, the browser, or the credential file. It displays only the credential filename and configured report plan; it never prints credential values.
-
-## Second test: automatic sign-in and page probe
-
-Make sure exactly one File Explorer window is open in the directory containing `Chennai_HMIURL_t00e13.txt`. Then run:
-
-~~~powershell
-.\src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe --probe
+.\SikuliAppiumPha.Bot.exe --probe
 ~~~
 
 The bot will:
@@ -136,34 +118,58 @@ The bot will:
 1. Locate the one open File Explorer folder.
 2. Open `Chennai_HMIURL_t00e13.txt` in Notepad.
 3. Read the portal URL, username and password from lines 1–3.
-4. Open Edge IE mode and submit the login form when the expected fields and a single login button are recognised.
+4. Extract its bundled IE driver to a temporary directory, then open Edge IE mode and submit the login form when the expected fields and a single login button are recognised.
 5. Confirm the SAP home page and save a DOM summary to `artifacts\dom-diagnostic.txt`.
 
 Probe mode does not open the report menu or execute reports. If the login controls do not match the expected form, the bot stops rather than entering credentials into an uncertain field.
 
-## Execute the reports
+### Execute the reports
 
 Only after reviewing a successful probe and verifying the actual SAP page controls, run:
 
 ~~~powershell
-.\src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe --execute
+.\SikuliAppiumPha.Bot.exe --execute
 ~~~
 
 The first report run should be supervised. Confirm the supplier, plant, planning date, version, Timely and Plant Wise settings on screen before allowing all five jobs to complete.
 
-## Configuration
+## Optional configuration override
 
-Edit `config/appsettings.json` (local only) to change:
+The EXE includes `config/appsettings.example.json` as its embedded default. You do not need to create an external config file.
 
+To override settings, create `config\appsettings.json` in the current working directory (or beside the EXE) using the sample file in the source repository. Alternatively, pass a specific file:
+
+~~~powershell
+.\SikuliAppiumPha.Bot.exe --config "D:\PHA\appsettings.json" --dry-run
+~~~
+
+Configurable values include:
 - `credentialFileName`: default `Chennai_HMIURL_t00e13.txt`.
 - `edgeExecutablePath`: set only if Edge is installed in a non-standard location.
-- `ieDriverDirectory`: default `drivers`.
+- `ieDriverDirectory`: optional external driver override; the embedded driver is used when it is not found.
 - `outputDirectory`: default `%USERPROFILE%\SapWorkDir`.
 - `planningDate`: `today` or a date in `yyyy-MM-dd` format.
 - `plants`: enabled plants and SAP versions.
 - `overwriteExisting`: defaults to `false`.
 
-The portal URL is not configured here: line 1 of the credential file is authoritative.
+The portal URL is not stored in the configuration: line 1 of the credential file is authoritative.
+
+## Build from source
+
+Building requires the .NET SDK and network access to restore NuGet packages. The published EXE does not require the SDK.
+
+~~~powershell
+git clone https://github.com/greatPHPer/sikuli_appium_pha.git
+cd sikuli_appium_pha
+dotnet restore
+dotnet build --configuration Release
+~~~
+
+The build output EXE is:
+
+`src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe`
+
+The standalone distributable is the EXE by itself. Copy only that file to a clean folder and run `--dry-run` to verify it does not depend on the build output folder.
 
 ## Diagnostics and limitations
 
@@ -175,4 +181,8 @@ This is an initial implementation from the supplied recording; it has not been t
 
 ## GitHub build validation
 
-A GitHub Actions workflow builds the .NET Framework 4.8 project on a Windows runner after pushes to `main` and pull requests.
+The GitHub Actions workflow:
+- Restores and builds the Windows .NET Framework 4.8 application.
+- Copies only the final EXE into an otherwise empty test folder.
+- Runs `--dry-run` from that folder to verify the embedded defaults and bundled IE driver are available.
+- Uploads the verified standalone EXE as the `PHA-SAP-Bot-Windows-single-exe` artifact.
