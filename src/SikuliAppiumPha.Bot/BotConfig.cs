@@ -6,6 +6,7 @@ namespace SikuliAppiumPha.Bot;
 internal sealed class BotConfig
 {
     public string PortalUrl { get; set; } = "https://hvn.hmil.net/irj/portal";
+    public string CredentialFileName { get; set; } = "Chennai_HMIURL_t00e13.txt";
     public string EdgeExecutablePath { get; set; } = "";
     public string IeDriverDirectory { get; set; } = "drivers";
     public string OutputDirectory { get; set; } = "%USERPROFILE%\\SapWorkDir";
@@ -42,6 +43,10 @@ internal sealed class BotConfig
 
     public void Validate()
     {
+        if (string.IsNullOrWhiteSpace(CredentialFileName) ||
+            !Path.GetFileName(CredentialFileName).Equals(CredentialFileName, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("credentialFileName must be a filename only.");
+
         if (!Uri.TryCreate(PortalUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
             throw new InvalidOperationException("portalUrl must be a valid HTTP or HTTPS URL.");
