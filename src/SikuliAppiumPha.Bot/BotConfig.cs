@@ -1,5 +1,5 @@
 using System.Globalization;
-using System.Text.Json;
+using System.Web.Script.Serialization;
 
 namespace SikuliAppiumPha.Bot;
 
@@ -21,10 +21,13 @@ internal sealed class BotConfig
     public static BotConfig Load(string path)
     {
         var json = File.ReadAllText(path);
-        return JsonSerializer.Deserialize<BotConfig>(json, new JsonSerializerOptions
+        var serializer = new JavaScriptSerializer
         {
-            PropertyNameCaseInsensitive = true
-        }) ?? throw new InvalidOperationException("Could not read the JSON configuration.");
+            MaxJsonLength = 1024 * 1024
+        };
+
+        return serializer.Deserialize<BotConfig>(json)
+            ?? throw new InvalidOperationException("Could not read the JSON configuration.");
     }
 
     public DateTime GetPlanningDate()
