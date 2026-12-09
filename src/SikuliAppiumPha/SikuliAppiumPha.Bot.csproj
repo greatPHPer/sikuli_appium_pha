@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>12.0</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>false</GenerateBindingRedirectsOutputType>
+    <PublishIEDriver>false</PublishIEDriver>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="All" />
+    <PackageReference Include="Selenium.WebDriver" Version="4.54.0" />
+    <PackageReference Include="Selenium.WebDriver.IEDriver" Version="4.14.0" GeneratePathProperty="true" PrivateAssets="All" />
+    <PackageReference Include="Fody" Version="6.9.3" PrivateAssets="All" />
+    <PackageReference Include="Costura.Fody" Version="6.2.0" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\config\appsettings.example.json">
+      <LogicalName>SikuliAppiumPha.Bot.DefaultAppSettings.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(PkgSelenium_WebDriver_IEDriver)\driver\IEDriverServer.exe">
+      <LogicalName>SikuliAppiumPha.Bot.Embedded.IEDriverServer.exe</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <Target Name="ValidateStandaloneBundleInputs" BeforeTargets="PrepareResources">
+    <Error Condition="!Exists('$(PkgSelenium_WebDriver_IEDriver)\driver\IEDriverServer.exe')"
+           Text="The Selenium.WebDriver.IEDriver package did not provide driver\IEDriverServer.exe; the single-file bot cannot be built." />
+    <Error Condition="!Exists('..\..\config\appsettings.example.json')"
+           Text="The embedded default appsettings file is missing." />
+  </Target>
+</Project>
