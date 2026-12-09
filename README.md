@@ -1,16 +1,66 @@
 # PHA — Hyundai SAP Sub-Daily Requirements Bot
 
-A Windows C# automation runner based on the workflow in the supplied `sikulireplace.mp4` recording.
+A Windows desktop C# automation runner for the Hyundai SAP WebGUI workflow shown in the supplied recording.
 
-## What the recording shows
+## Target operating system and runtime
 
-The demonstrated workflow is:
+- Windows 10 (x64)
+- .NET Framework 4.8
+- Microsoft Edge configured for IE mode for the Hyundai SAP portal
+- Selenium Internet Explorer Driver (`IEDriverServer.exe`) version 4.0.0.0 or later
+- .NET 10 SDK is used by the build commands and GitHub Actions; the built application runs on .NET Framework 4.8, not the .NET 10 runtime.
 
-1. Open the Hyundai SAP NetWeaver Portal at `https://hvn.hmil.net/irj/portal`.
-2. Sign in.
+.NET Framework 4.8 is included in Windows 10 May 2019 Update and later. On older Windows 10 releases, install the .NET Framework 4.8 runtime first. See Microsoft's [Windows .NET Framework installation matrix](https://learn.microsoft.com/en-us/dotnet/framework/install/on-windows-10).
+
+Selenium.WebDriver 4.54.0 supports .NET Framework 4.6.2 and later:
+https://www.nuget.org/packages/Selenium.WebDriver/4.54.0
+
+Microsoft's instructions for automating Edge IE mode:
+https://learn.microsoft.com/en-us/microsoft-edge/webdriver/ie-mode
+
+Selenium downloads (including IEDriverServer):
+https://www.selenium.dev/downloads/
+
+## Credential-file sign-in
+
+The bot reads credentials from this local text file:
+
+`Chennai_HMIURL_t00e13.txt`
+
+The file must be in the folder currently shown by the one open File Explorer window. Before starting the bot:
+
+1. Open exactly one File Explorer window.
+2. Navigate that window to the folder containing `Chennai_HMIURL_t00e13.txt`.
+3. Close any other File Explorer windows, as required by the single-window rule.
+
+The file must contain these three lines, in this exact order:
+
+1. Portal URL
+2. SAP username
+3. SAP password
+
+The bot uses Windows Shell automation to read the current folder path from the one open File Explorer window. It does not rely on Alt+Tab or taskbar coordinates. It opens the credential file in Notepad so the operator can see which file is being used, then reads the three lines from disk.
+
+**Security precautions:**
+
+- Do not put the credential text file inside the Git repository.
+- Never commit the file. Its default filename is included in `.gitignore`.
+- The credential values are not printed to the console or copied into diagnostics.
+- The bot does not save the username or password to `appsettings.json).
+- The password is held in memory only while the bot runs and its character buffer is cleared when the credential object is disposed. Selenium's `SendKeys` API requires a managed string during entry, so no application can guarantee zero copies of that string inside the runtime.
+- If the password changes, edit line 3 of the local text file. No source-code change or rebuild is required. The URL and username can also be changed in lines 1 and 2.
+
+If the credential file is missing, malformed, or the number of open File Explorer folders is not exactly one, the bot stops before starting the browser.
+
+## Workflow from the recording
+
+The demonstrated report workflow is:
+
+1. Open the portal URL from credential-file line 1.
+2. Sign in using credential-file lines 2 and 3.
 3. Open **Materials & Production (HTML)** → **Supplier Procurement (H)** → **Display Sub-Daily Requirements (H)**.
 4. Run the report for each demonstrated plant using supplier `T00E`, the planning date, the plant-specific version, **Timely**, and **Plant Wise**.
-5. Select **Excel Download**, save the generated workbook into `SapWorkDir`, then use the report's **Back** control to return to the selection form for the next plant.
+5. Select **Excel Download**, save the generated workbook into `SapWorkDir`, then use the report's normal **Back** control to return to the selection form.
 
 The five plant/version pairs visible in the recording are:
 
@@ -22,85 +72,107 @@ The five plant/version pairs visible in the recording are:
 | HEF2 | 00 | `Subhef2-Daily Requirements.xls` |
 | HEF3 | 00 | `Subhef3-Daily Requirements.xls` |
 
-The folder view also showed existing `HVF5` and `HEF5` export files, but those two report runs were not demonstrated in the recording. They are listed as disabled optional entries in the sample config; their version values are intentionally left blank.
+The folder view also showed existing `HVF5` and `HEF5` export files, but those two report runs were not demonstrated. They remain disabled in the sample configuration.
 
-## Important exclusions and safety
+## Safety exclusions and export behavior
 
-- **Get Variant is not part of the workflow.** The bot never searches for, selects, or clicks it. It includes a guard that rejects that action name.
-- The accidental Get Variant → Cancel detour is not replayed.
-- The report's normal **Back** control is used only after an export to return to the selection form for the next plant.
-- Login credentials are never stored in the project. You sign in manually in the browser.
-- The first SAP Java security prompt is not auto-approved. Review it yourself and approve only if it is the expected Hyundai SAP application.
-- Existing exports are not silently overwritten. By default, the bot creates a timestamped filename if the standard name already exists. To replace an existing file, set `overwriteExisting` to `true`; the bot first creates a timestamped backup.
-- The exact Excel file-format/extension warning shown in the recording is handled by choosing **No**. The bot does not tell Excel to open the mismatched file.
+- **Get Variant is not part of the workflow.** It is not in the approved click allow-list. A guard rejects any attempted action whose name resembles Get Variant.
+- The accidental Get Variant → Cancel detour is never replayed.
+- The normal report **Back** control is used only after exporting a report.
+- The first SAP Java security prompt or any CAPTCHA/one-time security challenge is not automatically approved or bypassed. Review and complete such a prompt manually.
+- Existing exports are not silently overwritten. By default, a timestamped filename is used if the standard export filename already exists.
+- If `overwriteExisting` is enabled, the bot creates a timestamped backup before accepting an overwrite.
+- The exact Excel warning shown in the recording (the `.xls` extension does not match the file format) is handled by choosing **No**, matching the demonstrated safe choice.
 
-## Requirements
+## Setup on Windows 10
 
-- Windows 10 or Windows 11
-- .NET 10 SDK
-- Microsoft Edge with the Hyundai portal configured to open in IE mode
-- Selenium Internet Explorer Driver (`IEDriverServer.exe`) version 4.0.0.0 or later
+Clone the repository and enter its folder:
 
-Microsoft's instructions for automating Edge IE mode use `InternetExplorerDriver` with `AttachToEdgeChrome = true` and `EdgeExecutablePath`:
-https://learn.microsoft.com/en-us/microsoft-edge/webdriver/ie-mode
+~~~powershell
+git clone https://github.com/greatPHPer/sikuli_appium_pha.git
+cd sikuli_appium_pha
+~~~
 
-Download IEDriver from Selenium's downloads page:
-https://www.selenium.dev/downloads/
-
-## Setup
-
-From the repository root:
+Create the local configuration and driver folder:
 
 ~~~powershell
 Copy-Item config/appsettings.example.json config/appsettings.json
 New-Item -ItemType Directory -Force drivers | Out-Null
 ~~~
 
-Place `IEDriverServer.exe` in the `drivers` folder. Edit `config/appsettings.json` and set:
+Place `IEDriverServer.exe` in the `drivers` folder.
 
-- `edgeExecutablePath` if Edge is installed in a non-standard location.
-- `outputDirectory` to the actual `SapWorkDir` on this laptop.
-- `planningDate` to `today` or a date in `yyyy-MM-dd` format.
-- The plant/version list if it differs from the demonstrated runs.
-
-Then run:
+Restore and build the solution:
 
 ~~~powershell
 dotnet restore
 dotnet build --configuration Release
-dotnet run --project src/SikuliAppiumPha.Bot -- --dry-run
 ~~~
 
-The default mode is dry-run; it prints the actions and does not launch a browser or click anything.
+The executable is created at:
 
-To inspect the logged-in page's available HTML controls without running a report:
+`src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe`
+
+## First test: dry run
+
+From the repository root:
 
 ~~~powershell
-dotnet run --project src/SikuliAppiumPha.Bot -- --probe
+.\src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe --dry-run
 ~~~
 
-To execute the configured workflow:
+Dry-run does not open File Explorer, Notepad, the browser, or the credential file. It displays only the credential filename and configured report plan; it never prints credential values.
+
+## Second test: automatic sign-in and page probe
+
+Make sure exactly one File Explorer window is open in the directory containing `Chennai_HMIURL_t00e13.txt`. Then run:
 
 ~~~powershell
-dotnet run --project src/SikuliAppiumPha.Bot -- --execute
+.\src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe --probe
 ~~~
 
-The browser opens to the portal. Sign in manually, return to the console, and press Enter. The bot then navigates to the report and processes the enabled plant list.
+The bot will:
 
-## Export handling
+1. Locate the one open File Explorer folder.
+2. Open `Chennai_HMIURL_t00e13.txt` in Notepad.
+3. Read the portal URL, username and password from lines 1–3.
+4. Open Edge IE mode and submit the login form when the expected fields and a single login button are recognised.
+5. Confirm the SAP home page and save a DOM summary to `artifacts\dom-diagnostic.txt`.
 
-The SAP export opens the Java Save In file chooser shown in the recording. The bot checks that its current folder matches the configured output folder, enters the per-plant filename in the File Name field, and verifies that the resulting file exists. If the dialog or folder cannot be identified on a particular Java runtime, the bot pauses and asks you to select the output folder and save the exact filename manually.
+Probe mode does not open the report menu or execute reports. If the login controls do not match the expected form, the bot stops rather than entering credentials into an uncertain field.
 
-The recording shows an Excel warning that the `.xls` extension does not match the downloaded file format. The bot selects **No** for that exact warning, matching the demonstrated safe choice. It also dismisses the Office activation notice's **Close** button if that notice appears; it does not change any Office activation settings.
+## Execute the reports
 
-## Diagnostics
+Only after reviewing a successful probe and verifying the actual SAP page controls, run:
 
-If a page control cannot be found, the bot writes a DOM summary to `artifacts/dom-diagnostic.txt`. The summary omits input values and password fields. Use `--probe` to generate the same summary after signing in.
+~~~powershell
+.\src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe --execute
+~~~
 
-Portal HTML/ITS implementations can differ by account and SAP configuration. The bot uses visible labels and searches frames, but the first run should be supervised. Confirm the selected supplier, plant, version, date, Timely and Plant Wise settings on screen before allowing the first report to execute.
+The first report run should be supervised. Confirm the supplier, plant, planning date, version, Timely and Plant Wise settings on screen before allowing all five jobs to complete.
 
-## Notes
+## Configuration
 
-- The planning date defaults to the laptop's current local date and is formatted as `dd.MM.yyyy` for the SAP screen.
-- The default export folder is `%USERPROFILE%\SapWorkDir`.
-- No SAP credentials, cookies, session tokens, or screenshots are saved by the bot.
+Edit `config/appsettings.json` (local only) to change:
+
+- `credentialFileName`: default `Chennai_HMIURL_t00e13.txt`.
+- `edgeExecutablePath`: set only if Edge is installed in a non-standard location.
+- `ieDriverDirectory`: default `drivers`.
+- `outputDirectory`: default `%USERPROFILE%\SapWorkDir`.
+- `planningDate`: `today` or a date in `yyyy-MM-dd` format.
+- `plants`: enabled plants and SAP versions.
+- `overwriteExisting`: defaults to `false`.
+
+The portal URL is not configured here: line 1 of the credential file is authoritative.
+
+## Diagnostics and limitations
+
+If an SAP control cannot be found, the bot writes a DOM summary to `artifacts\dom-diagnostic.txt`. Input values and password fields are not included.
+
+SAP WebGUI and legacy ITS pages can vary between portal configurations. The first probe validates the actual login and SAP page markup. Page-specific report controls and Java Save In dialogs may still need adjustment for the server's exact SAP build or Java runtime.
+
+This is an initial implementation from the supplied recording; it has not been tested against the user's live SAP session. Do not start with `--execute` before a successful `--probe`.
+
+## GitHub build validation
+
+A GitHub Actions workflow builds the .NET Framework 4.8 project on a Windows runner after pushes to `main` and pull requests.
