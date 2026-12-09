@@ -35,18 +35,18 @@ internal sealed class PortalBot
             : Path.GetFullPath(Path.Combine(repoRoot, expanded));
     }
 
-    public void Probe()
+    public void Probe(PortalCredentials credentials)
     {
-        OpenPortalAndWaitForLogin();
-        Console.WriteLine("Capturing visible page controls. No buttons will be clicked.");
+        OpenPortalAndSignIn(credentials);
+        Console.WriteLine("Capturing visible page controls. No report actions will be clicked.");
         var path = WriteDomDiagnostic();
         Console.WriteLine($"DOM diagnostic saved to: {path}");
-        Console.WriteLine("Review this file before sharing it; it omits values and password fields.");
+        Console.WriteLine("Input values and password fields are omitted from the diagnostic.");
     }
 
-    public void Run()
+    public void Run(PortalCredentials credentials)
     {
-        OpenPortalAndWaitForLogin();
+        OpenPortalAndSignIn(credentials);
 
         // These are the three visible navigation labels shown in the recording.
         ClickExact(MenuMaterials, _config.WaitSeconds);
@@ -115,15 +115,167 @@ internal sealed class PortalBot
         Console.WriteLine("All enabled plant reports completed.");
     }
 
-    private void OpenPortalAndWaitForLogin()
+    private void OpenPortalAndSignIn(PortalCredentials credentials)
     {
-        Console.WriteLine($"Opening { _config.PortalUrl }");
-        _driver.Navigate().GoToUrl(_config.PortalUrl);
-        Console.WriteLine();
-        Console.WriteLine("Sign in to the Hyundai portal manually in Edge IE mode.");
-        Console.WriteLine("The bot does not store or type your SAP username or password.");
-        Console.WriteLine("After login and the portal home page are ready, press Enter here.");
-        Console.ReadLine();
+        Console.WriteLine("Opening the portal URL read from credential file line 1.");
+        _driver.Navigate().GoToUrl(credentials.PortalUrl);
+
+        if (IsAuthenticated())
+        {
+            Console.WriteLine("An authenticated SAP session is already active.");
+            return;
+        }
+
+        Console.WriteLine("Waiting for the SAP login form.");
+        WaitFor(
+            () => IsAuthenticated() || TryInAnyFrame(() => TrySubmitLogin(credentials)),
+            TimeSpan.FromSeconds(Math.Max(30, _config.WaitSeconds)),
+            "The SAP login form was not recognised. No credentials were entered.");
+
+        if (!IsAuthenticated())
+        {
+            Console.WriteLine("Login details submitted. Waiting for SAP authentication.");
+            try
+            {
+                WaitFor(
+                    IsAuthenticated,
+                    TimeSpan.FromSeconds(Math.Max(90, _config.WaitSeconds * 3)),
+                    "SAP login did not reach the authenticated home page. Check the portal response and local credential file.");
+            }
+            catch (TimeoutException)
+            {
+                Console.WriteLine("SAP authentication could not be confirmed automatically.");
+                Console.WriteLine("If the portal displayed a CAPTCHA, security notice, or one-time challenge, complete it manually.");
+                Console.WriteLine("Press Enter after completing the challenge to re-check the SAP home page.");
+                Console.ReadLine();
+
+                WaitFor(
+                    IsAuthenticated,
+                    TimeSpan.FromSeconds(_config.WaitSeconds),
+                    "SAP authentication could not be confirmed. The bot stopped before opening any report.");
+            }
+        }
+
+        Console.WriteLine("SAP login confirmed.");
+    }
+
+    private bool TrySubmitLogin(PortalCredentials credentials)
+    {
+        var passwordFields = _driver.FindElements(By.CssSelector("input[type='password']"))
+            .Where(IsVisibleAndEnabled)
+            .ToList();
+
+        // Do not guess if more than one password input is visible.
+        if (passwordFields.Count != 1)
+            return false;
+
+        var passwordField = passwordFields[0];
+        var usernameField = FindUsernameField(passwordField);
+        if (usernameField == null)
+            return false;
+
+        var loginButtons = _driver.FindElements(By.XPath(
+                "//input[@type='submit' or @type='button'] | //button | //a | //*[@role='button']"))
+            .Where(IsVisibleAndEnabled)
+            .Where(element => IsLoginButtonLabel(GetElementLabel(element)))
+            .ToList();
+
+        // Require exactly one login action on the page.
+        if (loginButtons.Count != 1)
+            return false;
+
+        var loginButton = loginButtons[0];
+        SafetyGuard.AssertNotForbidden(GetElementLabel(loginButton));
+
+        usernameField.Click();
+        usernameField.SendKeys(OpenQA.Selenium.Keys.Control + "a");
+        usernameField.SendKeys(credentials.Username);
+
+        passwordField.Click();
+        passwordField.SendKeys(OpenQA.Selenium.Keys.Control + "a");
+
+        // Selenium requires a string for SendKeys. It is never logged or persisted.
+        var password = credentials.GetPasswordForLogin();
+        passwordField.SendKeys(password);
+
+        loginButton.Click();
+        return true;
+    }
+
+    private IWebElement FindUsernameField(IWebElement passwordField)
+    {
+        var preferredSelectors = new[]
+        {
+            "input[name='j_username']",
+            "input[id='j_username']",
+            "input[name='username']",
+            "input[id='username']",
+            "input[name='user']",
+            "input[id='user']"
+        };
+
+        foreach (var selector in preferredSelectors)
+        {
+            var candidate = _driver.FindElements(By.CssSelector(selector))
+                .FirstOrDefault(IsVisibleAndEnabled);
+            if (candidate != null)
+                return candidate;
+        }
+
+        var labelXpaths = new[]
+        {
+            "//label[normalize-space(.)='ID']/following::input[not(@type='hidden') and not(@type='password')][1]",
+            "//*[self::td or self::span or self::div][normalize-space(.)='ID']/following::input[not(@type='hidden') and not(@type='password')][1]",
+            "./preceding::input[not(@type='hidden') and not(@type='password') and not(@type='submit') and not(@type='button') and not(@type='checkbox') and not(@type='radio')][1]"
+        };
+
+        foreach (var xpath in labelXpaths)
+        {
+            try
+            {
+                var candidate = xpath.StartsWith("./", StringComparison.Ordinal)
+                    ? passwordField.FindElement(By.XPath(xpath))
+                    : _driver.FindElement(By.XPath(xpath));
+
+                if (IsVisibleAndEnabled(candidate) &&
+                    !string.Equals(candidate.GetAttribute("type"), "password", StringComparison.OrdinalIgnoreCase))
+                    return candidate;
+            }
+            catch (NoSuchElementException)
+            {
+                // Try the next username-field relationship.
+            }
+            catch (StaleElementReferenceException)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsLoginButtonLabel(string label)
+    {
+        var normalized = Normalize(label);
+        return normalized.Equals("Log On", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("Log In", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("Login", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("Sign In", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsVisibleAndEnabled(IWebElement element)
+    {
+        try { return element.Displayed && element.Enabled; }
+        catch (WebDriverException) { return false; }
+    }
+
+    private bool IsAuthenticated()
+    {
+        var text = ReadAllVisibleText();
+        return text.Contains("Log Off", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Log Out", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Welcome:", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains(MenuMaterials, StringComparison.OrdinalIgnoreCase);
     }
 
     private void SetField(string label, string value)
