@@ -327,11 +327,17 @@ internal sealed class PortalBot
 
         WaitFor(() =>
         {
-            var matches = GetElements()
+            var allMatches = GetElements()
                 .Where(IsVisibleAndEnabled)
                 .Where(IsClickableControl)
                 .Where(e => Normalize(GetName(e)).Equals(Normalize(requestedLabel), StringComparison.OrdinalIgnoreCase))
                 .ToList();
+
+            // Prefer the actual button/link/menu/radio control over a Text child
+            // that repeats the same accessible name.
+            var matches = allMatches.Where(IsPrimaryActionControl).ToList();
+            if (matches.Count == 0)
+                matches = allMatches;
 
             if (matches.Count > 1)
                 throw new InvalidOperationException(
@@ -583,6 +589,24 @@ internal sealed class PortalBot
                    type == ControlType.SplitButton ||
                    type == ControlType.Custom ||
                    type == ControlType.Text;
+        }
+        catch (ElementNotAvailableException) { return false; }
+    }
+
+    private static bool IsPrimaryActionControl(AutomationElement element)
+    {
+        try
+        {
+            var type = element.Current.ControlType;
+            return type == ControlType.Button ||
+                   type == ControlType.Hyperlink ||
+                   type == ControlType.MenuItem ||
+                   type == ControlType.RadioButton ||
+                   type == ControlType.CheckBox ||
+                   type == ControlType.TabItem ||
+                   type == ControlType.ListItem ||
+                   type == ControlType.TreeItem ||
+                   type == ControlType.SplitButton;
         }
         catch (ElementNotAvailableException) { return false; }
     }
