@@ -194,15 +194,19 @@ internal sealed class PortalBot
                 $"No credentials were entered. Review: {diagnostic}");
         }
 
-        var loginButtons = GetElements()
+        var allLoginButtons = GetElements()
             .Where(IsVisibleAndEnabled)
             .Where(IsClickableControl)
             .Where(e => IsLoginButtonLabel(GetName(e)))
             .ToList();
 
+        var loginButtons = allLoginButtons.Where(IsPrimaryActionControl).ToList();
+        if (loginButtons.Count == 0)
+            loginButtons = allLoginButtons;
+
         if (loginButtons.Count != 1)
             throw new InvalidOperationException(
-                $"Expected exactly one visible Log On / Login control, but found {loginButtons.Count}. No credentials were entered.");
+                $"Expected exactly one visible Log On / Login action control, but found {loginButtons.Count}. No credentials were entered.");
 
         Console.WriteLine("Recognised one username field, one password field and one login action.");
         SetValue(usernameField, credentials.Username, "SAP username");
