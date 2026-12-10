@@ -429,18 +429,40 @@ internal sealed class PortalBot
             .Where(n => !string.IsNullOrWhiteSpace(n)));
     }
 
-    private List<AutomationElement> GetElements()
+    private List<AutomationElement> GetElements(bool includeBrowserChromeWhenNoDocument = false)
     {
         try
         {
-            var collection = _browserRoot.FindAll(TreeScope.Descendants, Condition.TrueCondition);
-            var results = new List<AutomationElement>(Math.Min(collection.Count, 4000));
-            for (var i = 0; i < collection.Count && i < 4000; i++)
+            var windowCollection = _browserRoot.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            var windowElements = new List<AutomationElement>(Math.Min(windowCollection.Count, 4000));
+            for (var i = 0; i < windowCollection.Count && i < 4000; i++)
             {
-                try { results.Add(collection[i]); }
+                try { windowElements.Add(windowCollection[i]); }
                 catch (ElementNotAvailableException) { }
             }
-            return results;
+
+            // Browser chrome contains controls such as Edge's own Back button.
+            // Only the Document subtree is eligible for SAP interactions.
+            var documents = windowElements
+                .Where(e => IsControlType(e, ControlType.Document) && !IsOffscreen(e))
+                .ToList();
+
+            if (documents.Count == 0)
+                return includeBrowserChromeWhenNoDocument ? windowElements : [];
+
+            var pageElements = new List<AutomationElement>();
+            foreach (var document in documents)
+            {
+                pageElements.Add(document);
+                var descendants = document.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                for (var i = 0; i < descendants.Count && pageElements.Count < 4000; i++)
+                {
+                    try { pageElements.Add(descendants[i]); }
+                    catch (ElementNotAvailableException) { }
+                }
+            }
+
+            return pageElements;
         }
         catch (ElementNotAvailableException)
         {
@@ -465,8 +487,8 @@ internal sealed class PortalBot
         builder.AppendLine("No Edit control values, password values, or typed credentials are recorded.");
         builder.AppendLine();
 
-        var elements = GetElements();
-        builder.AppendLine($"Accessible descendants: {elements.Count}");
+        var elements = GetElements(includeBrowserChromeWhenNoDocument: true);
+        builder.AppendLine($"Accessible page/window descendants: {elements.Count}");
         foreach (var element in elements)
         {
             try
