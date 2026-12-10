@@ -139,6 +139,17 @@ internal sealed class PortalBot
         }
 
         Console.WriteLine("Checking for a recognisable SAP login form.");
+        WaitFor(
+            () => IsAuthenticated() || GetElements().Any(e => IsVisibleAndEnabled(e) && IsPasswordField(e)),
+            TimeSpan.FromSeconds(Math.Max(45, _config.WaitSeconds * 2)),
+            "The page did not expose either a recognisable SAP login form or an authenticated SAP home page.");
+
+        if (IsAuthenticated())
+        {
+            Console.WriteLine("An authenticated SAP session appears to be active.");
+            return;
+        }
+
         var passwordFields = GetElements()
             .Where(IsVisibleAndEnabled)
             .Where(IsPasswordField)
