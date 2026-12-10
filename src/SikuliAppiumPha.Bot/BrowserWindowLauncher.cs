@@ -52,7 +52,7 @@ internal static class BrowserWindowLauncher
             var foreground = GetForegroundWindow();
             if (foreground != IntPtr.Zero &&
                 IsEdgeWindow(foreground) &&
-                (!existingWindows.Contains(foreground) || newWindows.Count == 0))
+                !existingWindows.Contains(foreground))
             {
                 selectedWindow = foreground;
                 if (!string.IsNullOrWhiteSpace(GetWindowTitle(foreground)))
@@ -77,6 +77,8 @@ internal static class BrowserWindowLauncher
         Console.WriteLine("Waiting for the SAP page to expose its Windows accessibility controls.");
         return selectedWindow;
     }
+
+    public static string GetTitleForDiagnostic(IntPtr window) => GetWindowTitle(window);
 
     public static void CloseWindow(IntPtr window)
     {
