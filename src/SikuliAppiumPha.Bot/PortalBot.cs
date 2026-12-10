@@ -1,7 +1,9 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using OpenQA.Selenium;
+using System.Windows.Automation;
+using System.Windows.Forms;
 
 namespace SikuliAppiumPha.Bot;
 
@@ -13,6 +15,7 @@ internal sealed class PortalBot
     private const string ButtonExecute = "Execute";
     private const string ButtonExport = "Excel Download";
     private const string ButtonBack = "Back";
+
     private static readonly string[] AllowedActions =
     [
         MenuMaterials, MenuSupplierProcurement, MenuReport,
@@ -20,14 +23,17 @@ internal sealed class PortalBot
     ];
 
     private readonly BotConfig _config;
-    private readonly IWebDriver _driver;
+    private readonly AutomationElement _browserRoot;
+    private readonly IntPtr _browserWindow;
     private readonly string _repoRoot;
     private readonly string _outputDirectory;
 
-    public PortalBot(BotConfig config, IWebDriver driver, string repoRoot)
+    public PortalBot(BotConfig config, IntPtr browserWindow, string repoRoot)
     {
         _config = config;
-        _driver = driver;
+        _browserWindow = browserWindow;
+        _browserRoot = AutomationElement.FromHandle(browserWindow)
+            ?? throw new InvalidOperationException("Windows UI Automation could not attach to the Edge window.");
         _repoRoot = repoRoot;
         var expanded = Environment.ExpandEnvironmentVariables(config.OutputDirectory);
         _outputDirectory = Path.IsPathRooted(expanded)
@@ -37,32 +43,34 @@ internal sealed class PortalBot
 
     public void Probe(PortalCredentials credentials)
     {
-        OpenPortalAndSignIn(credentials);
-        Console.WriteLine("Capturing visible page controls. No report actions will be clicked.");
-        var path = WriteDomDiagnostic();
-        Console.WriteLine($"DOM diagnostic saved to: {path}");
-        Console.WriteLine("Input values and password fields are omitted from the diagnostic.");
+        WaitForPageReady();
+        SignInIfNeeded(credentials);
+        Console.WriteLine("Capturing the Edge / SAP Windows accessibility tree. No report actions will be clicked.");
+        var path = WriteUiaDiagnostic();
+        Console.WriteLine($"UI Automation diagnostic saved to: {path}");
+        Console.WriteLine("The diagnostic contains accessible names and control types only; input values and passwords are omitted.");
+        ReportIeModeHint();
+        Console.WriteLine("Probe complete. Review the diagnostic before enabling report execution.");
     }
 
     public void Run(PortalCredentials credentials)
     {
-        OpenPortalAndSignIn(credentials);
+        WaitForPageReady();
+        SignInIfNeeded(credentials);
 
-        // These are the three visible navigation labels shown in the recording.
         ClickExact(MenuMaterials, _config.WaitSeconds);
         ClickExact(MenuSupplierProcurement, _config.WaitSeconds);
         ClickExact(MenuReport, _config.WaitSeconds);
 
         Console.WriteLine();
         Console.WriteLine("The Sub-Daily Requirements form should now be visible.");
-        Console.WriteLine("Check that the SAP security prompt, if any, has been reviewed and approved manually.");
-        WaitFor(() => HasInputLabel("Plant") && HasInputLabel("Supplier"),
+        Console.WriteLine("Review any SAP security prompt manually before continuing.");
+        WaitFor(() => HasEditableField("Plant") && HasEditableField("Supplier"),
             TimeSpan.FromSeconds(_config.WaitSeconds),
-            "The report selection form was not detected.");
+            "The report selection form was not detected through Windows UI Automation.");
 
         Directory.CreateDirectory(_outputDirectory);
         var dateText = _config.GetPlanningDate().ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
-
         var jobs = _config.Plants.Where(p => p.Enabled).ToList();
         Console.WriteLine($"Starting {jobs.Count} plant report(s). Output: {_outputDirectory}");
 
@@ -76,15 +84,13 @@ internal sealed class PortalBot
             SetField("Planning date", dateText);
             SetField("Version", job.Version);
 
-            // Clicking an already-selected radio label leaves it selected.
             ClickExact(_config.SelectionMode, _config.WaitSeconds);
             ClickExact(_config.PlantScope, _config.WaitSeconds);
-
             ClickExact(ButtonExecute, _config.WaitSeconds);
 
             WaitFor(() =>
             {
-                var text = ReadAllVisibleText();
+                var text = ReadAccessibleText();
                 return text.Contains(ButtonExport, StringComparison.OrdinalIgnoreCase) &&
                        text.Contains(job.Code, StringComparison.OrdinalIgnoreCase) &&
                        text.Contains(job.Version, StringComparison.OrdinalIgnoreCase);
@@ -93,8 +99,8 @@ internal sealed class PortalBot
 
             var targetPath = PrepareOutputPath(job);
             Console.WriteLine($"Export target: {targetPath}");
-
             ClickExact(ButtonExport, _config.WaitSeconds);
+
             WindowsDialogAutomation.SaveExport(targetPath, _config.WaitSeconds, _config.OverwriteExisting);
             WindowsDialogAutomation.DismissKnownExcelPrompts();
 
@@ -103,10 +109,9 @@ internal sealed class PortalBot
 
             Console.WriteLine($"Saved: {targetPath}");
 
-            // This is the normal report-page Back button used to return to the form.
-            // The Get Variant control and its Cancel detour are never referenced or invoked.
+            // The normal report-page Back action is used. Get Variant is not allow-listed.
             ClickExact(ButtonBack, _config.WaitSeconds);
-            WaitFor(() => HasInputLabel("Plant") && HasInputLabel("Version"),
+            WaitFor(() => HasEditableField("Plant") && HasEditableField("Version"),
                 TimeSpan.FromSeconds(_config.WaitSeconds),
                 $"Could not return to the selection form after exporting {job.Code}.");
         }
@@ -115,143 +120,445 @@ internal sealed class PortalBot
         Console.WriteLine("All enabled plant reports completed.");
     }
 
-    private void OpenPortalAndSignIn(PortalCredentials credentials)
+    private void WaitForPageReady()
     {
-        Console.WriteLine("Opening the portal URL read from credential file line 1.");
-        _driver.Navigate().GoToUrl(credentials.PortalUrl);
+        Console.WriteLine("Waiting for Edge and the SAP page to expose accessible controls.");
+        WaitFor(() => GetElements().Count > 5,
+            TimeSpan.FromSeconds(Math.Max(45, _config.WaitSeconds * 2)),
+            "Edge opened, but its page accessibility tree did not become available.");
+        Console.WriteLine("Edge accessibility tree is available.");
+        ReportIeModeHint();
+    }
 
+    private void SignInIfNeeded(PortalCredentials credentials)
+    {
         if (IsAuthenticated())
         {
-            Console.WriteLine("An authenticated SAP session is already active.");
+            Console.WriteLine("An authenticated SAP session appears to be active.");
             return;
         }
 
-        Console.WriteLine("Waiting for the SAP login form.");
-        WaitFor(
-            () => IsAuthenticated() || TryInAnyFrame(() => TrySubmitLogin(credentials)),
-            TimeSpan.FromSeconds(Math.Max(30, _config.WaitSeconds)),
-            "The SAP login form was not recognised. No credentials were entered.");
+        Console.WriteLine("Checking for a recognisable SAP login form.");
+        var passwordFields = GetElements()
+            .Where(IsVisibleAndEnabled)
+            .Where(IsPasswordField)
+            .ToList();
 
-        if (!IsAuthenticated())
+        if (passwordFields.Count == 0)
         {
-            Console.WriteLine("Login details submitted. Waiting for SAP authentication.");
-            try
-            {
-                WaitFor(
-                    IsAuthenticated,
-                    TimeSpan.FromSeconds(Math.Max(90, _config.WaitSeconds * 3)),
-                    "SAP login did not reach the authenticated home page. Check the portal response and local credential file.");
-            }
-            catch (TimeoutException)
-            {
-                Console.WriteLine("SAP authentication could not be confirmed automatically.");
-                Console.WriteLine("If the portal displayed a CAPTCHA, security notice, or one-time challenge, complete it manually.");
-                Console.WriteLine("Press Enter after completing the challenge to re-check the SAP home page.");
-                Console.ReadLine();
+            var diagnostic = WriteUiaDiagnostic();
+            throw new InvalidOperationException(
+                "The page is not recognised as an authenticated SAP home page or a login form with a password field. " +
+                $"No credentials were entered. Accessibility diagnostic: {diagnostic}");
+        }
 
-                WaitFor(
-                    IsAuthenticated,
-                    TimeSpan.FromSeconds(_config.WaitSeconds),
-                    "SAP authentication could not be confirmed. The bot stopped before opening any report.");
-            }
+        if (passwordFields.Count != 1)
+            throw new InvalidOperationException(
+                $"Found {passwordFields.Count} visible password fields. Login was stopped rather than guessing.");
+
+        var edits = GetElements()
+            .Where(e => IsControlType(e, ControlType.Edit) && IsVisibleAndEnabled(e) && !IsPasswordField(e))
+            .ToList();
+
+        var usernameCandidates = edits.Where(e =>
+        {
+            var name = GetName(e);
+            return name.Equals("ID", StringComparison.OrdinalIgnoreCase) ||
+                   name.Contains("user", StringComparison.OrdinalIgnoreCase) ||
+                   name.Contains("logon", StringComparison.OrdinalIgnoreCase) ||
+                   name.Contains("account", StringComparison.OrdinalIgnoreCase);
+        }).ToList();
+
+        AutomationElement? usernameField = usernameCandidates.Count == 1
+            ? usernameCandidates[0]
+            : usernameCandidates.Count == 0 && edits.Count == 1
+                ? edits[0]
+                : null;
+
+        if (usernameField is null)
+        {
+            var diagnostic = WriteUiaDiagnostic();
+            throw new InvalidOperationException(
+                "Could not identify exactly one username field on the SAP login page. " +
+                $"No credentials were entered. Review: {diagnostic}");
+        }
+
+        var loginButtons = GetElements()
+            .Where(IsVisibleAndEnabled)
+            .Where(IsClickableControl)
+            .Where(e => IsLoginButtonLabel(GetName(e)))
+            .ToList();
+
+        if (loginButtons.Count != 1)
+            throw new InvalidOperationException(
+                $"Expected exactly one visible Log On / Login control, but found {loginButtons.Count}. No credentials were entered.");
+
+        Console.WriteLine("Recognised one username field, one password field and one login action.");
+        SetValue(usernameField, credentials.Username, "SAP username");
+        SetValue(passwordFields[0], credentials.GetPasswordForLogin(), "SAP password");
+        InvokeOrClick(loginButtons[0], "SAP login");
+
+        Console.WriteLine("Login submitted. Waiting for the authenticated SAP home page.");
+        try
+        {
+            WaitFor(IsAuthenticated,
+                TimeSpan.FromSeconds(Math.Max(90, _config.WaitSeconds * 3)),
+                "SAP authentication did not reach a recognisable home page.");
+        }
+        catch (TimeoutException)
+        {
+            Console.WriteLine("Complete any CAPTCHA, security notice, or one-time challenge manually if shown.");
+            Console.WriteLine("Press Enter after completing the challenge to check the SAP page again.");
+            Console.ReadLine();
+            WaitFor(IsAuthenticated, TimeSpan.FromSeconds(_config.WaitSeconds),
+                "SAP authentication could not be confirmed. No report actions were taken.");
         }
 
         Console.WriteLine("SAP login confirmed.");
     }
 
-    private bool TrySubmitLogin(PortalCredentials credentials)
+    private bool IsAuthenticated()
     {
-        var passwordFields = _driver.FindElements(By.CssSelector("input[type='password']"))
-            .Where(IsVisibleAndEnabled)
-            .ToList();
-
-        // Do not guess if more than one password input is visible.
-        if (passwordFields.Count != 1)
-            return false;
-
-        var passwordField = passwordFields[0];
-        var usernameField = FindUsernameField(passwordField);
-        if (usernameField == null)
-            return false;
-
-        var loginButtons = _driver.FindElements(By.XPath(
-                "//input[@type='submit' or @type='button'] | //button | //a | //*[@role='button']"))
-            .Where(IsVisibleAndEnabled)
-            .Where(element => IsLoginButtonLabel(GetElementLabel(element)))
-            .ToList();
-
-        // Require exactly one login action on the page.
-        if (loginButtons.Count != 1)
-            return false;
-
-        var loginButton = loginButtons[0];
-        SafetyGuard.AssertNotForbidden(GetElementLabel(loginButton));
-
-        usernameField.Click();
-        usernameField.SendKeys(OpenQA.Selenium.Keys.Control + "a");
-        usernameField.SendKeys(credentials.Username);
-
-        passwordField.Click();
-        passwordField.SendKeys(OpenQA.Selenium.Keys.Control + "a");
-
-        // Selenium requires a string for SendKeys. It is never logged or persisted.
-        var password = credentials.GetPasswordForLogin();
-        passwordField.SendKeys(password);
-
-        loginButton.Click();
-        return true;
+        var text = ReadAccessibleText();
+        return text.Contains("Log Off", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Log Out", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Welcome:", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains(MenuMaterials, StringComparison.OrdinalIgnoreCase);
     }
 
-    private IWebElement FindUsernameField(IWebElement passwordField)
+    private void SetField(string label, string value)
     {
-        var preferredSelectors = new[]
+        var element = FindEditableField(label);
+        if (element is null)
         {
-            "input[name='j_username']",
-            "input[id='j_username']",
-            "input[name='username']",
-            "input[id='username']",
-            "input[name='user']",
-            "input[id='user']"
-        };
-
-        foreach (var selector in preferredSelectors)
-        {
-            var candidate = _driver.FindElements(By.CssSelector(selector))
-                .FirstOrDefault(IsVisibleAndEnabled);
-            if (candidate != null)
-                return candidate;
+            var diagnostic = WriteUiaDiagnostic();
+            throw new InvalidOperationException(
+                $"Could not identify the editable '{label}' field. Review the accessibility diagnostic: {diagnostic}");
         }
 
-        var labelXpaths = new[]
-        {
-            "//label[normalize-space(.)='ID']/following::input[not(@type='hidden') and not(@type='password')][1]",
-            "//*[self::td or self::span or self::div][normalize-space(.)='ID']/following::input[not(@type='hidden') and not(@type='password')][1]",
-            "./preceding::input[not(@type='hidden') and not(@type='password') and not(@type='submit') and not(@type='button') and not(@type='checkbox') and not(@type='radio')][1]"
-        };
+        SetValue(element, value, label);
+        Console.WriteLine($"Set {label}.");
+    }
 
-        foreach (var xpath in labelXpaths)
+    private void SetValue(AutomationElement element, string value, string description)
+    {
+        try
         {
-            try
-            {
-                var candidate = xpath.StartsWith("./", StringComparison.Ordinal)
-                    ? passwordField.FindElement(By.XPath(xpath))
-                    : _driver.FindElement(By.XPath(xpath));
+            if (!element.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) ||
+                pattern is not ValuePattern valuePattern ||
+                valuePattern.Current.IsReadOnly)
+                throw new InvalidOperationException($"The {description} control does not expose an editable Value pattern.");
 
-                if (IsVisibleAndEnabled(candidate) &&
-                    !string.Equals(candidate.GetAttribute("type"), "password", StringComparison.OrdinalIgnoreCase))
-                    return candidate;
-            }
-            catch (NoSuchElementException)
+            element.SetFocus();
+            valuePattern.SetValue(value);
+        }
+        catch (ElementNotAvailableException ex)
+        {
+            throw new InvalidOperationException($"The {description} control disappeared before it could be filled.", ex);
+        }
+    }
+
+    private bool HasEditableField(string label) => FindEditableField(label) is not null;
+
+    private AutomationElement? FindEditableField(string label)
+    {
+        var elements = GetElements().Where(IsVisibleAndEnabled)
+            .Where(e => IsControlType(e, ControlType.Edit) && !IsPasswordField(e))
+            .ToList();
+
+        var exact = elements.Where(e => Normalize(GetName(e)).Equals(Normalize(label), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (exact.Count == 1)
+            return exact[0];
+        if (exact.Count > 1)
+            return null;
+
+        var partial = elements.Where(e => Normalize(GetName(e)).Contains(Normalize(label), StringComparison.OrdinalIgnoreCase)).ToList();
+        if (partial.Count == 1)
+            return partial[0];
+        if (partial.Count > 1)
+            return null;
+
+        // Some SAP HTML controls expose their caption as a Text sibling rather than
+        // associating it with the Edit control. Inspect following siblings in that group.
+        var labelElement = GetElements().FirstOrDefault(e =>
+            IsVisibleAndEnabled(e) &&
+            (IsControlType(e, ControlType.Text) || IsControlType(e, ControlType.Custom)) &&
+            Normalize(GetName(e)).Equals(Normalize(label), StringComparison.OrdinalIgnoreCase));
+
+        if (labelElement is null)
+            return null;
+
+        try
+        {
+            var walker = TreeWalker.ControlViewWalker;
+            var sibling = walker.GetNextSibling(labelElement);
+            for (var i = 0; i < 8 && sibling is not null; i++, sibling = walker.GetNextSibling(sibling))
             {
-                // Try the next username-field relationship.
+                if (IsControlType(sibling, ControlType.Edit) && IsVisibleAndEnabled(sibling) && !IsPasswordField(sibling))
+                    return sibling;
+
+                if (IsControlType(sibling, ControlType.Text) &&
+                    !string.IsNullOrWhiteSpace(GetName(sibling)))
+                    break;
             }
-            catch (StaleElementReferenceException)
-            {
-                return null;
-            }
+        }
+        catch (ElementNotAvailableException)
+        {
+            return null;
         }
 
         return null;
+    }
+
+    private void ClickExact(string requestedLabel, int timeoutSeconds)
+    {
+        SafetyGuard.AssertAllowed(requestedLabel, AllowedActions);
+
+        WaitFor(() =>
+        {
+            var matches = GetElements()
+                .Where(IsVisibleAndEnabled)
+                .Where(IsClickableControl)
+                .Where(e => Normalize(GetName(e)).Equals(Normalize(requestedLabel), StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            if (matches.Count > 1)
+                throw new InvalidOperationException(
+                    $"Found {matches.Count} visible controls labelled '{requestedLabel}'. No ambiguous click was performed.");
+
+            if (matches.Count == 0)
+                return false;
+
+            SafetyGuard.AssertNotForbidden(GetName(matches[0]));
+            InvokeOrClick(matches[0], requestedLabel);
+            return true;
+        }, TimeSpan.FromSeconds(timeoutSeconds), $"Could not find the '{requestedLabel}' control through Windows UI Automation.");
+
+        Console.WriteLine($"Activated: {requestedLabel}");
+    }
+
+    private void InvokeOrClick(AutomationElement element, string description)
+    {
+        try
+        {
+            element.SetFocus();
+
+            if (element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke) &&
+                invoke is InvokePattern invokePattern)
+            {
+                invokePattern.Invoke();
+                return;
+            }
+
+            if (element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection) &&
+                selection is SelectionItemPattern selectionPattern)
+            {
+                selectionPattern.Select();
+                return;
+            }
+
+            if (element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle) &&
+                toggle is TogglePattern togglePattern)
+            {
+                togglePattern.Toggle();
+                return;
+            }
+
+            if (element.TryGetCurrentPattern(LegacyIAccessiblePattern.Pattern, out var legacy) &&
+                legacy is LegacyIAccessiblePattern legacyPattern)
+            {
+                legacyPattern.DoDefaultAction();
+                return;
+            }
+
+            if (element.TryGetClickablePoint(out var point))
+            {
+                SetForegroundWindow(_browserWindow);
+                SetCursorPos((int)point.X, (int)point.Y);
+                mouse_event(MouseLeftDown, 0, 0, 0, UIntPtr.Zero);
+                mouse_event(MouseLeftUp, 0, 0, 0, UIntPtr.Zero);
+                return;
+            }
+
+            throw new InvalidOperationException($"The '{description}' control exposes no safe UI Automation or clickable-point action.");
+        }
+        catch (ElementNotAvailableException ex)
+        {
+            throw new InvalidOperationException($"The '{description}' control became unavailable before activation.", ex);
+        }
+    }
+
+    private bool IsAuthenticatedHomePageMenuPresent()
+    {
+        return GetElements().Any(e =>
+            IsVisibleAndEnabled(e) &&
+            Normalize(GetName(e)).Equals(Normalize(MenuMaterials), StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void ReportIeModeHint()
+    {
+        var names = GetElements()
+            .Select(GetName)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .ToList();
+
+        var joined = string.Join(" | ", names);
+        if (joined.Contains("Internet Explorer mode", StringComparison.OrdinalIgnoreCase) ||
+            joined.Contains("IE mode", StringComparison.OrdinalIgnoreCase))
+            Console.WriteLine("Edge accessibility tree contains an IE-mode indicator.");
+        else
+            Console.WriteLine("IE mode is controlled by Edge's saved site configuration; this probe does not change that configuration.");
+    }
+
+    private string ReadAccessibleText()
+    {
+        return string.Join("\n", GetElements()
+            .Where(IsVisibleAndEnabled)
+            .Select(GetName)
+            .Where(n => !string.IsNullOrWhiteSpace(n)));
+    }
+
+    private List<AutomationElement> GetElements()
+    {
+        try
+        {
+            var collection = _browserRoot.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            var results = new List<AutomationElement>(Math.Min(collection.Count, 4000));
+            for (var i = 0; i < collection.Count && i < 4000; i++)
+            {
+                try { results.Add(collection[i]); }
+                catch (ElementNotAvailableException) { }
+            }
+            return results;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return [];
+        }
+        catch (COMException ex)
+        {
+            throw new InvalidOperationException("Windows UI Automation could not read the Edge accessibility tree.", ex);
+        }
+    }
+
+    private string WriteUiaDiagnostic()
+    {
+        var directory = Path.Combine(_repoRoot, "artifacts");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "uia-diagnostic.txt");
+        var builder = new StringBuilder();
+
+        builder.AppendLine($"Captured: {DateTime.Now:O}");
+        builder.AppendLine($"Edge window title: {BrowserWindowLauncher.GetTitleForDiagnostic(_browserWindow)}");
+        builder.AppendLine("This file contains UI Automation names and control metadata only.");
+        builder.AppendLine("No Edit control values, password values, or typed credentials are recorded.");
+        builder.AppendLine();
+
+        var elements = GetElements();
+        builder.AppendLine($"Accessible descendants: {elements.Count}");
+        foreach (var element in elements)
+        {
+            try
+            {
+                if (IsOffscreen(element))
+                    continue;
+
+                var name = GetName(element);
+                var type = element.Current.ControlType?.ProgrammaticName ?? "Unknown";
+                var automationId = Convert.ToString(element.GetCurrentPropertyValue(AutomationElement.AutomationIdProperty)) ?? "";
+                var className = Convert.ToString(element.GetCurrentPropertyValue(AutomationElement.ClassNameProperty)) ?? "";
+                var password = IsPasswordField(element);
+
+                if (password)
+                    name = "[PASSWORD FIELD]";
+
+                if (!string.IsNullOrWhiteSpace(name) ||
+                    !string.IsNullOrWhiteSpace(automationId) ||
+                    !string.IsNullOrWhiteSpace(className))
+                    builder.AppendLine($"type={type}; name={Sanitize(name)}; automationId={Sanitize(automationId)}; class={Sanitize(className)}");
+            }
+            catch (ElementNotAvailableException)
+            {
+                // Ignore controls destroyed during navigation.
+            }
+        }
+
+        File.WriteAllText(path, builder.ToString(), Encoding.UTF8);
+        return path;
+    }
+
+    private void WaitFor(Func<bool> condition, TimeSpan timeout, string message)
+    {
+        var until = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < until)
+        {
+            try
+            {
+                if (condition())
+                    return;
+            }
+            catch (ElementNotAvailableException)
+            {
+                // Retry during an Edge/SAP page transition.
+            }
+            catch (COMException)
+            {
+                // Retry after transient accessibility-provider errors.
+            }
+
+            Thread.Sleep(400);
+        }
+
+        var diagnostic = WriteUiaDiagnostic();
+        throw new TimeoutException(message + " UIA diagnostic: " + diagnostic);
+    }
+
+    private static bool IsVisibleAndEnabled(AutomationElement element)
+    {
+        try { return !IsOffscreen(element) && element.Current.IsEnabled; }
+        catch (ElementNotAvailableException) { return false; }
+    }
+
+    private static bool IsOffscreen(AutomationElement element)
+    {
+        try { return element.Current.IsOffscreen; }
+        catch (ElementNotAvailableException) { return true; }
+    }
+
+    private static bool IsPasswordField(AutomationElement element)
+    {
+        try
+        {
+            var value = element.GetCurrentPropertyValue(AutomationElement.IsPasswordProperty);
+            return value is bool isPassword && isPassword;
+        }
+        catch (ElementNotAvailableException) { return false; }
+    }
+
+    private static bool IsControlType(AutomationElement element, ControlType type)
+    {
+        try { return element.Current.ControlType == type; }
+        catch (ElementNotAvailableException) { return false; }
+    }
+
+    private static bool IsClickableControl(AutomationElement element)
+    {
+        try
+        {
+            var type = element.Current.ControlType;
+            return type == ControlType.Button ||
+                   type == ControlType.Hyperlink ||
+                   type == ControlType.MenuItem ||
+                   type == ControlType.RadioButton ||
+                   type == ControlType.CheckBox ||
+                   type == ControlType.TabItem ||
+                   type == ControlType.ListItem ||
+                   type == ControlType.TreeItem ||
+                   type == ControlType.SplitButton ||
+                   type == ControlType.Custom ||
+                   type == ControlType.Text;
+        }
+        catch (ElementNotAvailableException) { return false; }
     }
 
     private static bool IsLoginButtonLabel(string label)
@@ -263,256 +570,21 @@ internal sealed class PortalBot
                normalized.Equals("Sign In", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsVisibleAndEnabled(IWebElement element)
+    private static string GetName(AutomationElement element)
     {
-        try { return element.Displayed && element.Enabled; }
-        catch (WebDriverException) { return false; }
-    }
-
-    private bool IsAuthenticated()
-    {
-        var text = ReadAllVisibleText();
-        return text.Contains("Log Off", StringComparison.OrdinalIgnoreCase) ||
-               text.Contains("Log Out", StringComparison.OrdinalIgnoreCase) ||
-               text.Contains("Welcome:", StringComparison.OrdinalIgnoreCase) ||
-               text.Contains(MenuMaterials, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private void SetField(string label, string value)
-    {
-        if (!TryInAnyFrame(() =>
-            {
-                var xpaths = new[]
-                {
-                    $"//tr[.//*[normalize-space(.)='{label}']]//input[not(@type='hidden')][1]",
-                    $"//td[normalize-space(.)='{label}']/following-sibling::td[1]//input[not(@type='hidden')][1]",
-                    $"//label[normalize-space(.)='{label}']/following::input[not(@type='hidden')][1]",
-                    $"//*[self::span or self::div][normalize-space(.)='{label}']/following::input[not(@type='hidden')][1]"
-                };
-
-                foreach (var xpath in xpaths)
-                {
-                    foreach (var input in _driver.FindElements(By.XPath(xpath)))
-                    {
-                        try
-                        {
-                            if (!input.Displayed || !input.Enabled)
-                                continue;
-
-                            input.Click();
-                            input.SendKeys(OpenQA.Selenium.Keys.Control + "a");
-                            input.SendKeys(value);
-                            input.SendKeys(OpenQA.Selenium.Keys.Tab);
-                            return true;
-                        }
-                        catch (WebDriverException)
-                        {
-                            // Try the next label-to-input relationship.
-                        }
-                    }
-                }
-
-                return false;
-            }))
-        {
-            WriteDomDiagnostic();
-            throw new InvalidOperationException($"Could not locate an editable field beside the '{label}' label.");
-        }
-
-        Console.WriteLine($"Set {label}.");
-    }
-
-    private bool HasInputLabel(string label)
-    {
-        return TryInAnyFrame(() =>
-        {
-            var xpaths = new[]
-            {
-                $"//tr[.//*[normalize-space(.)='{label}']]//input[not(@type='hidden')]",
-                $"//td[normalize-space(.)='{label}']/following-sibling::td[1]//input[not(@type='hidden')]",
-                $"//label[normalize-space(.)='{label}']/following::input[not(@type='hidden')]"
-            };
-
-            return xpaths.Any(xpath => _driver.FindElements(By.XPath(xpath)).Any(e =>
-            {
-                try { return e.Displayed; }
-                catch (WebDriverException) { return false; }
-            }));
-        });
-    }
-
-    private void ClickExact(string requestedLabel, int timeoutSeconds)
-    {
-        SafetyGuard.AssertAllowed(requestedLabel, AllowedActions);
-
-        WaitFor(() => TryInAnyFrame(() => TryClickCurrentFrame(requestedLabel)),
-            TimeSpan.FromSeconds(timeoutSeconds),
-            $"Could not find the '{requestedLabel}' control.");
-
-        Console.WriteLine($"Clicked: {requestedLabel}");
-    }
-
-    private bool TryClickCurrentFrame(string requestedLabel)
-    {
-        var xpath = "//*[self::a or self::button or self::input or self::label or self::span or self::td or @role='button']";
-        foreach (var element in _driver.FindElements(By.XPath(xpath)))
-        {
-            try
-            {
-                if (!element.Displayed || !element.Enabled)
-                    continue;
-
-                var label = GetElementLabel(element);
-                if (!Normalize(label).Equals(Normalize(requestedLabel), StringComparison.OrdinalIgnoreCase))
-                    continue;
-
-                SafetyGuard.AssertNotForbidden(label);
-                element.Click();
-                return true;
-            }
-            catch (StaleElementReferenceException)
-            {
-                return false;
-            }
-            catch (ElementClickInterceptedException)
-            {
-                // Continue to another exact visible match.
-            }
-            catch (ElementNotInteractableException)
-            {
-                // Continue to another exact visible match.
-            }
-        }
-
-        return false;
-    }
-
-    private static string GetElementLabel(IWebElement element)
-    {
-        foreach (var attribute in new[] { "aria-label", "alt", "value", "title" })
-        {
-            var value = element.GetAttribute(attribute);
-            if (!string.IsNullOrWhiteSpace(value))
-                return value;
-        }
-
-        return element.Text ?? "";
+        try { return element.Current.Name ?? ""; }
+        catch (ElementNotAvailableException) { return ""; }
     }
 
     private static string Normalize(string value)
     {
         var collapsed = Regex.Replace(value ?? "", @"\s+", " ").Trim();
-        // SAP GUI labels can render with or without spaces inside parentheses.
         return Regex.Replace(collapsed, @"\s*([()])\s*", "$1");
     }
 
-    private bool TryInAnyFrame(Func<bool> action)
+    private static string Sanitize(string value)
     {
-        try
-        {
-            _driver.SwitchTo().DefaultContent();
-            if (TrySearchFrames(action, 0))
-                return true;
-        }
-        catch (WebDriverException)
-        {
-            // A page refresh or frame replacement can invalidate a search.
-        }
-        finally
-        {
-            try { _driver.SwitchTo().DefaultContent(); } catch (WebDriverException) { }
-        }
-
-        return false;
-    }
-
-    private bool TrySearchFrames(Func<bool> action, int depth)
-    {
-        try
-        {
-            if (action())
-                return true;
-
-            if (depth >= 5)
-                return false;
-
-            var frames = _driver.FindElements(By.CssSelector("iframe, frame")).ToList();
-            foreach (var frame in frames)
-            {
-                try
-                {
-                    _driver.SwitchTo().Frame(frame);
-                    if (TrySearchFrames(action, depth + 1))
-                    {
-                        _driver.SwitchTo().ParentFrame();
-                        return true;
-                    }
-                    _driver.SwitchTo().ParentFrame();
-                }
-                catch (WebDriverException)
-                {
-                    try { _driver.SwitchTo().ParentFrame(); } catch (WebDriverException) { }
-                }
-            }
-        }
-        catch (WebDriverException)
-        {
-            return false;
-        }
-
-        return false;
-    }
-
-    private string ReadAllVisibleText()
-    {
-        var builder = new StringBuilder();
-        try
-        {
-            _driver.SwitchTo().DefaultContent();
-            CollectFrameText(builder, 0);
-        }
-        catch (WebDriverException)
-        {
-            // A transient navigation may briefly leave the document unavailable.
-        }
-        finally
-        {
-            try { _driver.SwitchTo().DefaultContent(); } catch (WebDriverException) { }
-        }
-
-        return builder.ToString();
-    }
-
-    private void CollectFrameText(StringBuilder builder, int depth)
-    {
-        if (depth > 5)
-            return;
-
-        try
-        {
-            var body = _driver.FindElements(By.TagName("body")).FirstOrDefault();
-            if (body is not null && body.Displayed)
-                builder.AppendLine(body.Text);
-
-            var frames = _driver.FindElements(By.CssSelector("iframe, frame")).ToList();
-            foreach (var frame in frames)
-            {
-                try
-                {
-                    _driver.SwitchTo().Frame(frame);
-                    CollectFrameText(builder, depth + 1);
-                    _driver.SwitchTo().ParentFrame();
-                }
-                catch (WebDriverException)
-                {
-                    try { _driver.SwitchTo().ParentFrame(); } catch (WebDriverException) { }
-                }
-            }
-        }
-        catch (WebDriverException)
-        {
-            // Ignore an individual frame that is not accessible.
-        }
+        return (value ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
     }
 
     private string PrepareOutputPath(PlantJob job)
@@ -539,109 +611,17 @@ internal sealed class PortalBot
         return path;
     }
 
-    private void WaitFor(Func<bool> condition, TimeSpan timeout, string message)
-    {
-        var until = DateTime.UtcNow + timeout;
-        while (DateTime.UtcNow < until)
-        {
-            try
-            {
-                if (condition())
-                    return;
-            }
-            catch (WebDriverException)
-            {
-                // Retry during page transitions.
-            }
+    private const uint MouseLeftDown = 0x0002;
+    private const uint MouseLeftUp = 0x0004;
 
-            Thread.Sleep(300);
-        }
+    [DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
 
-        WriteDomDiagnostic();
-        throw new TimeoutException(message);
-    }
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extraInfo);
 
-    private string WriteDomDiagnostic()
-    {
-        var directory = Path.Combine(_repoRoot, "artifacts");
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, "dom-diagnostic.txt");
-        var builder = new StringBuilder();
-
-        builder.AppendLine($"Captured: {DateTime.Now:O}");
-        builder.AppendLine($"Title: {_driver.Title}");
-        builder.AppendLine("Visible interactive controls and input attributes follow.");
-        builder.AppendLine("Input values and password inputs are intentionally excluded.");
-        builder.AppendLine();
-
-        try
-        {
-            _driver.SwitchTo().DefaultContent();
-            CollectDiagnostics(builder, 0);
-        }
-        catch (WebDriverException ex)
-        {
-            builder.AppendLine("Diagnostic collection error: " + ex.GetType().Name);
-        }
-        finally
-        {
-            try { _driver.SwitchTo().DefaultContent(); } catch (WebDriverException) { }
-        }
-
-        File.WriteAllText(path, builder.ToString());
-        return path;
-    }
-
-    private void CollectDiagnostics(StringBuilder builder, int depth)
-    {
-        if (depth > 5)
-            return;
-
-        try
-        {
-            foreach (var element in _driver.FindElements(By.XPath("//input | //button | //a | //*[@role='button']")))
-            {
-                try
-                {
-                    var tag = element.TagName;
-                    var type = element.GetAttribute("type") ?? "";
-                    if (tag.Equals("input", StringComparison.OrdinalIgnoreCase) &&
-                        type.Equals("password", StringComparison.OrdinalIgnoreCase))
-                        continue;
-
-                    if (!element.Displayed)
-                        continue;
-
-                    builder.AppendLine(
-                        $"tag={tag}; type={type}; id={element.GetAttribute("id")}; name={element.GetAttribute("name")}; " +
-                        $"aria-label={element.GetAttribute("aria-label")}; title={element.GetAttribute("title")}; text={Normalize(element.Text)}");
-                }
-                catch (WebDriverException)
-                {
-                    // Skip stale elements.
-                }
-            }
-
-            var frames = _driver.FindElements(By.CssSelector("iframe, frame")).ToList();
-            foreach (var frame in frames)
-            {
-                try
-                {
-                    _driver.SwitchTo().Frame(frame);
-                    CollectDiagnostics(builder, depth + 1);
-                    _driver.SwitchTo().ParentFrame();
-                }
-                catch (WebDriverException)
-                {
-                    try { _driver.SwitchTo().ParentFrame(); } catch (WebDriverException) { }
-                }
-            }
-        }
-        catch (WebDriverException)
-        {
-            // Continue with the remaining accessible frames.
-        }
-    }
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 }
 
 internal static class SafetyGuard
