@@ -1,5 +1,3 @@
-using OpenQA.Selenium;
-
 namespace SikuliAppiumPha.Bot;
 
 internal static class Program
@@ -43,9 +41,7 @@ internal static class Program
                 Console.WriteLine($"Credential source: {config.CredentialFileName} in the one open File Explorer folder");
                 Console.WriteLine("Credential layout: line 1 = URL, line 2 = username, line 3 = password");
                 Console.WriteLine("Credential values are not displayed or logged.");
-                Console.WriteLine($"Bundled IE driver: {(EdgeIeModeDriverFactory.HasEmbeddedDriver ? "included" : "MISSING")}");
-                if (!EdgeIeModeDriverFactory.HasEmbeddedDriver)
-                    throw new InvalidOperationException("This executable does not contain the bundled IEDriverServer.");
+                Console.WriteLine("Browser automation: direct Microsoft Edge launch + Windows UI Automation (no Selenium/IEDriver).");
                 Console.WriteLine($"Supplier: {config.Supplier}");
                 Console.WriteLine($"Planning date: {config.GetPlanningDate().ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture)}");
                 Console.WriteLine($"Selection: {config.SelectionMode} / {config.PlantScope}");
@@ -54,54 +50,37 @@ internal static class Program
                 foreach (var plant in enabledPlants)
                     Console.WriteLine($"  {plant.Code} / version {plant.Version} -> Sub{plant.Code.ToLowerInvariant()}-Daily Requirements.xls");
                 Console.WriteLine();
-                Console.WriteLine("Run with --probe to sign in and inspect the SAP page, or --execute to run reports.");
+                Console.WriteLine("Run with --probe to open Edge and inspect its accessibility tree, or --execute to run reports.");
                 return 0;
             }
 
             var repoRoot = Directory.GetCurrentDirectory();
-            IWebDriver? driver = null;
+            using var credentials = CredentialFileReader.LoadFromOpenExplorer(config.CredentialFileName);
 
-            // Locate the credential file using the single open File Explorer folder,
-            // display that file in Notepad, and read the three lines without logging secrets.
-            using (var credentials = CredentialFileReader.LoadFromOpenExplorer(config.CredentialFileName))
+            var browserWindow = BrowserWindowLauncher.Launch(config, credentials.PortalUrl);
+            var bot = new PortalBot(config, browserWindow, repoRoot);
+
+            if (probe)
+                bot.Probe(credentials);
+            else
+                bot.Run(credentials);
+
+            if (config.LeaveBrowserOpen)
             {
-                try
-                {
-                    driver = EdgeIeModeDriverFactory.Create(config, repoRoot);
-                    var bot = new PortalBot(config, driver, repoRoot);
-
-                    if (probe)
-                        bot.Probe(credentials);
-                    else
-                        bot.Run(credentials);
-
-                    if (config.LeaveBrowserOpen)
-                    {
-                        Console.WriteLine("Review the SAP browser session. Press Enter to close the browser and finish.");
-                        Console.ReadLine();
-                    }
-
-                    return 0;
-                }
-                finally
-                {
-                    if (driver is not null)
-                    {
-                        try { driver.Quit(); }
-                        catch (WebDriverException) { }
-                        driver.Dispose();
-                    }
-
-                    EdgeIeModeDriverFactory.CleanupExtractedDriver();
-                }
+                Console.WriteLine("Review the SAP browser session. Press Enter to finish (Edge will remain open).");
+                Console.ReadLine();
             }
+            else
+            {
+                BrowserWindowLauncher.CloseWindow(browserWindow);
+            }
+
+            return 0;
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine();
             Console.Error.WriteLine("BOT STOPPED:");
-            // Include inner exceptions and stack details so runtime assembly-loading
-            // failures can be diagnosed without exposing credential values.
             Console.Error.WriteLine(ex.ToString());
             return 1;
         }
@@ -134,10 +113,10 @@ internal static class Program
     private static void PrintHelp()
     {
         Console.WriteLine("PHA Sub-Daily Requirements Bot");
-        Console.WriteLine("  (no arguments)  Print a dry-run plan; never reads credentials or clicks anything");
+        Console.WriteLine("  (no arguments)  Print a dry-run plan; never reads credentials or opens a browser");
         Console.WriteLine("  --dry-run        Print a dry-run plan");
-        Console.WriteLine("  --probe          Read credentials, sign in, and inspect SAP controls without running reports");
-        Console.WriteLine("  --execute        Read credentials, sign in, and execute enabled plant reports");
+        Console.WriteLine("  --probe          Read credentials, open Edge, and inspect controls without running reports");
+        Console.WriteLine("  --execute        Read credentials, open Edge, and execute enabled plant reports");
         Console.WriteLine("  --config <path>  Optional external JSON configuration override");
     }
 }
