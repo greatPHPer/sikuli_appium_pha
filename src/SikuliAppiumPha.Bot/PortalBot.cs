@@ -375,13 +375,6 @@ internal sealed class PortalBot
                 return;
             }
 
-            if (element.TryGetCurrentPattern(LegacyIAccessiblePattern.Pattern, out var legacy) &&
-                legacy is LegacyIAccessiblePattern legacyPattern)
-            {
-                legacyPattern.DoDefaultAction();
-                return;
-            }
-
             if (element.TryGetClickablePoint(out var point))
             {
                 SetForegroundWindow(_browserWindow);
