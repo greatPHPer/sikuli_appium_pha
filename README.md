@@ -184,7 +184,7 @@ The standalone distributable is the EXE by itself. Copy only that file to a clea
 
 The first probe writes artifacts\uia-diagnostic.txt. It lists accessible control names, automation IDs, class names and control types, but does not read textbox values.
 
-Windows UI Automation is the primary interaction layer. It tries the UI Automation Invoke, Selection, Toggle or Legacy patterns and uses an element's reported clickable point only as a fallback. It does not use taskbar icon images or fixed screen coordinates for browser controls.
+Windows UI Automation is the primary interaction layer. It tries the UI Automation Invoke, Selection and Toggle patterns, then uses an element's reported clickable point only as a fallback. It does not use taskbar icon images or fixed screen coordinates for browser controls.
 
 SAP WebGUI and legacy ITS pages can vary between portal configurations. If an IE-mode page does not expose a control through Windows UI Automation, the implementation must be refined using the diagnostic from that machine. The Java Save In dialog continues to use the existing native Windows dialog automation.
 
