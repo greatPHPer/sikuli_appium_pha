@@ -195,7 +195,17 @@ internal static class BrowserWindowLauncher
         return builder.ToString();
     }
 
-    private sealed record EdgeWindow(IntPtr Handle, string Title);
+    private sealed class EdgeWindow
+    {
+        public IntPtr Handle { get; }
+        public string Title { get; }
+
+        public EdgeWindow(IntPtr handle, string title)
+        {
+            Handle = handle;
+            Title = title;
+        }
+    }
 
     [DllImport("user32.dll")]
     private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
