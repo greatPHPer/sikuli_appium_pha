@@ -8,7 +8,6 @@ internal sealed class BotConfig
 {
     public string CredentialFileName { get; set; } = "Chennai_HMIURL_t00e13.txt";
     public string EdgeExecutablePath { get; set; } = "";
-    public string IeDriverDirectory { get; set; } = "drivers";
     public string OutputDirectory { get; set; } = "%USERPROFILE%\\SapWorkDir";
     public string Supplier { get; set; } = "T00E";
     public string PlanningDate { get; set; } = "today";
