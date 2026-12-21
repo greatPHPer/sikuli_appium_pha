@@ -19,31 +19,50 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Download official 32-bit Internet Explorer Driver
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $driverDirectory = "drivers"
+          New-Item -ItemType Directory -Path $driverDirectory -Force | Out-Null
+          $archive = Join-Path $env:RUNNER_TEMP "IEDriverServer_Win32_4.14.0.zip"
+          $url = "https://github.com/SeleniumHQ/selenium/releases/download/selenium-4.14.0/IEDriverServer_Win32_4.14.0.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $driverDirectory -Force
+          $driver = Join-Path $driverDirectory "IEDriverServer.exe"
+          if (-not (Test-Path $driver)) {
+            throw "Official IEDriverServer.exe was not found in the downloaded archive."
+          }
+          $signature = Get-AuthenticodeSignature $driver
+          if ($signature.Status -notin @("Valid", "NotSigned")) {
+            throw "IEDriverServer signature validation returned $($signature.Status)."
+          }
+          Write-Host "Downloaded IEDriverServer.exe; file size: $((Get-Item $driver).Length) bytes"
+
       - name: Restore
         run: dotnet restore
 
       - name: Build bundled .NET Framework 4.8 executable
-        run: dotnet build --configuration Release --no-restore
+        run: dotnet build --configuration Release --no-restore -p:RequireEmbeddedIeDriver=true
 
       - name: Verify one-file distribution
         shell: pwsh
         run: |
-          $sourceExe = "src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe"
+          $sourceExe = "src\\SikuliAppiumPha.Bot\\bin\\Release\\net48\\SikuliAppiumPha.Bot.exe"
           if (-not (Test-Path $sourceExe)) {
             throw "Build did not produce $sourceExe"
           }
 
-          $outputDirectory = "artifacts\single-exe"
+          $outputDirectory = "artifacts\\single-exe"
           if (Test-Path $outputDirectory) {
             Remove-Item $outputDirectory -Recurse -Force
           }
           New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
-
           Copy-Item $sourceExe (Join-Path $outputDirectory "SikuliAppiumPha.Bot.exe")
 
           Push-Location $outputDirectory
           try {
-            & ".\SikuliAppiumPha.Bot.exe" --dry-run
+            & ".\\SikuliAppiumPha.Bot.exe" --dry-run
             if ($LASTEXITCODE -ne 0) {
               throw "The executable did not pass its isolated dry-run test."
             }
