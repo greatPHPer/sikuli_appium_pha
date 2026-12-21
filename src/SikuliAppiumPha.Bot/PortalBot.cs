@@ -3,7 +3,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Automation;
-using System.Windows.Forms;
 
 namespace SikuliAppiumPha.Bot;
 
@@ -41,22 +40,22 @@ internal sealed class PortalBot
             : Path.GetFullPath(Path.Combine(repoRoot, expanded));
     }
 
-    public void Probe(PortalCredentials credentials)
+    public void Probe()
     {
         WaitForPageReady();
-        SignInIfNeeded(credentials);
+        EnsureManualAuthentication();
         Console.WriteLine("Capturing the Edge / SAP Windows accessibility tree. No report actions will be clicked.");
         var path = WriteUiaDiagnostic();
         Console.WriteLine($"UI Automation diagnostic saved to: {path}");
-        Console.WriteLine("The diagnostic contains accessible names and control types only; input values and passwords are omitted.");
+        Console.WriteLine("The diagnostic contains accessible names and control types only; editable values are omitted.");
         ReportIeModeHint();
         Console.WriteLine("Probe complete. Review the diagnostic before enabling report execution.");
     }
 
-    public void Run(PortalCredentials credentials)
+    public void Run()
     {
         WaitForPageReady();
-        SignInIfNeeded(credentials);
+        EnsureManualAuthentication();
 
         ClickExact(MenuMaterials, _config.WaitSeconds);
         ClickExact(MenuSupplierProcurement, _config.WaitSeconds);
@@ -130,106 +129,29 @@ internal sealed class PortalBot
         ReportIeModeHint();
     }
 
-    private void SignInIfNeeded(PortalCredentials credentials)
+    private void EnsureManualAuthentication()
     {
+        ThrowIfPortalUnavailable();
+
         if (IsAuthenticated())
         {
             Console.WriteLine("An authenticated SAP session appears to be active.");
             return;
         }
 
-        Console.WriteLine("Checking for a recognisable SAP login form.");
+        Console.WriteLine();
+        Console.WriteLine("MANUAL SIGN-IN REQUIRED");
+        Console.WriteLine("Please complete the SAP login in the open Edge window yourself.");
+        Console.WriteLine("This program does not read, type, or submit your SAP username or password.");
+        Console.WriteLine("After the SAP home page is visible, return to this terminal and press Enter.");
+        Console.ReadLine();
+
         WaitFor(
-            () => IsAuthenticated() || GetElements().Any(e => IsVisibleAndEnabled(e) && IsPasswordField(e)),
-            TimeSpan.FromSeconds(Math.Max(45, _config.WaitSeconds * 2)),
-            "The page did not expose either a recognisable SAP login form or an authenticated SAP home page.");
+            IsAuthenticated,
+            TimeSpan.FromSeconds(Math.Max(60, _config.WaitSeconds * 2)),
+            "SAP login could not be confirmed. No credentials were entered and no report actions were taken.");
 
-        if (IsAuthenticated())
-        {
-            Console.WriteLine("An authenticated SAP session appears to be active.");
-            return;
-        }
-
-        var passwordFields = GetElements()
-            .Where(IsVisibleAndEnabled)
-            .Where(IsPasswordField)
-            .ToList();
-
-        if (passwordFields.Count == 0)
-        {
-            var diagnostic = WriteUiaDiagnostic();
-            throw new InvalidOperationException(
-                "The page is not recognised as an authenticated SAP home page or a login form with a password field. " +
-                $"No credentials were entered. Accessibility diagnostic: {diagnostic}");
-        }
-
-        if (passwordFields.Count != 1)
-            throw new InvalidOperationException(
-                $"Found {passwordFields.Count} visible password fields. Login was stopped rather than guessing.");
-
-        var edits = GetElements()
-            .Where(e => IsControlType(e, ControlType.Edit) && IsVisibleAndEnabled(e) && !IsPasswordField(e))
-            .ToList();
-
-        var usernameCandidates = edits.Where(e =>
-        {
-            var name = GetName(e);
-            return name.Equals("ID", StringComparison.OrdinalIgnoreCase) ||
-                   name.Contains("user", StringComparison.OrdinalIgnoreCase) ||
-                   name.Contains("logon", StringComparison.OrdinalIgnoreCase) ||
-                   name.Contains("account", StringComparison.OrdinalIgnoreCase);
-        }).ToList();
-
-        AutomationElement? usernameField = usernameCandidates.Count == 1
-            ? usernameCandidates[0]
-            : usernameCandidates.Count == 0 && edits.Count == 1
-                ? edits[0]
-                : null;
-
-        if (usernameField is null)
-        {
-            var diagnostic = WriteUiaDiagnostic();
-            throw new InvalidOperationException(
-                "Could not identify exactly one username field on the SAP login page. " +
-                $"No credentials were entered. Review: {diagnostic}");
-        }
-
-        var allLoginButtons = GetElements()
-            .Where(IsVisibleAndEnabled)
-            .Where(IsClickableControl)
-            .Where(e => IsLoginButtonLabel(GetName(e)))
-            .ToList();
-
-        var loginButtons = allLoginButtons.Where(IsPrimaryActionControl).ToList();
-        if (loginButtons.Count == 0)
-            loginButtons = allLoginButtons;
-
-        if (loginButtons.Count != 1)
-            throw new InvalidOperationException(
-                $"Expected exactly one visible Log On / Login action control, but found {loginButtons.Count}. No credentials were entered.");
-
-        Console.WriteLine("Recognised one username field, one password field and one login action.");
-        SetValue(usernameField, credentials.Username, "SAP username");
-        SetValue(passwordFields[0], credentials.GetPasswordForLogin(), "SAP password");
-        InvokeOrClick(loginButtons[0], "SAP login");
-
-        Console.WriteLine("Login submitted. Waiting for the authenticated SAP home page.");
-        try
-        {
-            WaitFor(IsAuthenticated,
-                TimeSpan.FromSeconds(Math.Max(90, _config.WaitSeconds * 3)),
-                "SAP authentication did not reach a recognisable home page.");
-        }
-        catch (TimeoutException)
-        {
-            Console.WriteLine("Complete any CAPTCHA, security notice, or one-time challenge manually if shown.");
-            Console.WriteLine("Press Enter after completing the challenge to check the SAP page again.");
-            Console.ReadLine();
-            WaitFor(IsAuthenticated, TimeSpan.FromSeconds(_config.WaitSeconds),
-                "SAP authentication could not be confirmed. No report actions were taken.");
-        }
-
-        Console.WriteLine("SAP login confirmed.");
+        Console.WriteLine("SAP home page detected.");
     }
 
     private bool IsAuthenticated()
@@ -266,6 +188,7 @@ internal sealed class PortalBot
 
             element.SetFocus();
             valuePattern.SetValue(value);
+            PauseForUiStability();
         }
         catch (ElementNotAvailableException ex)
         {
@@ -355,6 +278,8 @@ internal sealed class PortalBot
             return true;
         }, TimeSpan.FromSeconds(timeoutSeconds), $"Could not find the '{requestedLabel}' control through Windows UI Automation.");
 
+        PauseForUiStability();
+        ThrowIfPortalUnavailable();
         Console.WriteLine($"Activated: {requestedLabel}");
     }
 
@@ -530,6 +455,7 @@ internal sealed class PortalBot
         {
             try
             {
+                ThrowIfPortalUnavailable();
                 if (condition())
                     return;
             }
@@ -542,11 +468,34 @@ internal sealed class PortalBot
                 // Retry after transient accessibility-provider errors.
             }
 
-            Thread.Sleep(400);
+            Thread.Sleep(Math.Max(300, _config.InteractionPauseMilliseconds / 2));
         }
 
         var diagnostic = WriteUiaDiagnostic();
         throw new TimeoutException(message + " UIA diagnostic: " + diagnostic);
+    }
+
+    private void PauseForUiStability()
+    {
+        // A fixed, configurable pause gives SAP time to render/update after an action.
+        // This is for reliability, not for disguising automation.
+        Thread.Sleep(_config.InteractionPauseMilliseconds);
+    }
+
+    private void ThrowIfPortalUnavailable()
+    {
+        var text = ReadAccessibleText();
+        var unavailable =
+            text.Contains("Temparary Unavailable", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Temporary Unavailable", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Temporarily Unavailable", StringComparison.OrdinalIgnoreCase);
+
+        if (unavailable)
+        {
+            throw new InvalidOperationException(
+                "The SAP portal is displaying an unavailable page. The bot has stopped without retrying, signing in, or clicking anything. " +
+                "Please contact your SAP administrator and wait until normal browser access is restored.");
+        }
     }
 
     private static bool IsVisibleAndEnabled(AutomationElement element)
