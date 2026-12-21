@@ -31,7 +31,7 @@ internal static class EdgeIeModeDriverFactory
 
         Console.WriteLine("Starting Selenium Internet Explorer Driver in Edge IE-mode attachment mode.");
         Console.WriteLine("The driver will use the IE-mode site configuration already managed by Edge.");
-        Console.WriteLine("SAP sign-in remains manual; no username or password is read or submitted.");
+        Console.WriteLine("SAP sign-in will use the local portal settings file; credentials are never logged.");
         Console.WriteLine($"Edge executable: {edgePath}");
         Console.WriteLine("IEDriver architecture: 32-bit (Selenium-recommended Windows build).");
 
