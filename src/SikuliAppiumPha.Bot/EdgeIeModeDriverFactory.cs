@@ -15,8 +15,15 @@ internal static class EdgeIeModeDriverFactory
     public static bool HasEmbeddedDriver =>
         Assembly.GetExecutingAssembly().GetManifestResourceInfo(EmbeddedDriverResourceName) is not null;
 
-    public static IWebDriver Create(BotConfig config, string repoRoot)
+    public static IWebDriver Create(BotConfig config, string repoRoot, string initialPortalUrl)
     {
+        if (!Uri.TryCreate(initialPortalUrl, UriKind.Absolute, out var portalUri) ||
+            (portalUri.Scheme != Uri.UriSchemeHttp && portalUri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new InvalidOperationException(
+                "The first line of the local portal settings file must be an absolute HTTP or HTTPS URL.");
+        }
+
         var driverDirectory = ResolveDriverDirectory(config, repoRoot);
         var edgePath = string.IsNullOrWhiteSpace(config.EdgeExecutablePath)
             ? FindEdgeExecutable()
@@ -29,8 +36,9 @@ internal static class EdgeIeModeDriverFactory
         if (!File.Exists(driverPath))
             throw new FileNotFoundException("IEDriverServer.exe was not found.", driverPath);
 
-        Console.WriteLine("Starting Selenium Internet Explorer Driver in Edge IE-mode attachment mode.");
-        Console.WriteLine("The driver will use the IE-mode site configuration already managed by Edge.");
+        Console.WriteLine("Starting Selenium Internet Explorer Driver in Edge IE-mode.");
+        Console.WriteLine("Edge will start directly at the SAP URL; the local WebDriver startup page will be skipped.");
+        Console.WriteLine($"Initial IE-mode site: {portalUri.Host}");
         Console.WriteLine("SAP sign-in will use the local portal settings file; credentials are never logged.");
         Console.WriteLine($"Edge executable: {edgePath}");
         Console.WriteLine("IEDriver architecture: 32-bit (Selenium-recommended Windows build).");
@@ -39,7 +47,9 @@ internal static class EdgeIeModeDriverFactory
         {
             AttachToEdgeChrome = true,
             EdgeExecutablePath = edgePath,
-            IgnoreZoomLevel = true
+            IgnoreZoomLevel = true,
+            InitialBrowserUrl = initialPortalUrl,
+            PageLoadStrategy = PageLoadStrategy.Eager
         };
         options.BrowserAttachTimeout = TimeSpan.FromSeconds(Math.Max(30, config.WaitSeconds));
 
@@ -49,7 +59,7 @@ internal static class EdgeIeModeDriverFactory
 
         try
         {
-            var driver = new InternetExplorerDriver(service, options, TimeSpan.FromSeconds(90));
+            var driver = new InternetExplorerDriver(service, options, TimeSpan.FromSeconds(120));
             driver.Manage().Timeouts().ImplicitWait = TimeSpan.Zero;
             driver.Manage().Timeouts().PageLoad = TimeSpan.FromSeconds(Math.Max(90, config.WaitSeconds * 3));
             driver.Manage().Timeouts().AsynchronousJavaScript = TimeSpan.FromSeconds(30);
@@ -96,7 +106,6 @@ internal static class EdgeIeModeDriverFactory
         var configuredDirectory = ResolvePath(config.IeDriverDirectory, repoRoot);
         var configuredExecutable = Path.Combine(configuredDirectory, "IEDriverServer.exe");
 
-        // A developer can provide the official driver in the configured folder.
         if (File.Exists(configuredExecutable))
             return configuredDirectory;
 
