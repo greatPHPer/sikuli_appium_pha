@@ -19,6 +19,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="All" />
     <PackageReference Include="Selenium.WebDriver" Version="4.55.0" />
+    <PackageReference Include="Selenium.Support" Version="4.55.0" />
     <PackageReference Include="Fody" Version="6.9.3" PrivateAssets="All" />
     <PackageReference Include="Costura.Fody" Version="6.2.0" PrivateAssets="All" />
   </ItemGroup>
