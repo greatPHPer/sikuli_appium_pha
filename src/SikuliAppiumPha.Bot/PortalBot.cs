@@ -488,7 +488,9 @@ internal sealed class PortalBot
         var unavailable =
             text.Contains("Temparary Unavailable", StringComparison.OrdinalIgnoreCase) ||
             text.Contains("Temporary Unavailable", StringComparison.OrdinalIgnoreCase) ||
-            text.Contains("Temporarily Unavailable", StringComparison.OrdinalIgnoreCase);
+            text.Contains("Temporarily Unavailable", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Please contact to your administrator", StringComparison.OrdinalIgnoreCase) ||
+            text.Contains("Please contact your administrator", StringComparison.OrdinalIgnoreCase);
 
         if (unavailable)
         {
