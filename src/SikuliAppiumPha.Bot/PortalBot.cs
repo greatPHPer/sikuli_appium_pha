@@ -115,6 +115,36 @@ internal sealed class PortalBot
     {
         ThrowIfPortalUnavailable();
 
+        Console.WriteLine("Waiting for SAP to render its login form or authenticated home page.");
+        var portalReadyWait = new WebDriverWait(_driver, TimeSpan.FromSeconds(Math.Max(60, _config.WaitSeconds)))
+        {
+            PollingInterval = TimeSpan.FromMilliseconds(Math.Max(400, _config.InteractionPauseMilliseconds / 2))
+        };
+        portalReadyWait.IgnoreExceptionTypes(typeof(NoSuchElementException), typeof(StaleElementReferenceException),
+            typeof(NoSuchFrameException));
+
+        try
+        {
+            portalReadyWait.Until(_ =>
+            {
+                ThrowIfPortalUnavailable();
+
+                if (IsLoginFailureVisible())
+                    throw new InvalidOperationException(
+                        "The SAP page already displays an authentication error. No credentials were submitted.");
+
+                return IsAuthenticated() || IsLoginPage();
+            });
+        }
+        catch (WebDriverTimeoutException ex)
+        {
+            var diagnostic = WriteDomDiagnostic();
+            throw new TimeoutException(
+                "The SAP page loaded, but neither the known login form nor an authenticated portal home page " +
+                $"appeared within {Math.Max(60, _config.WaitSeconds)} seconds. No credentials were submitted. " +
+                $"Review the expanded DOM diagnostic: {diagnostic}", ex);
+        }
+
         if (IsAuthenticated())
         {
             Console.WriteLine("An authenticated SAP session appears to be active.");
@@ -282,44 +312,61 @@ internal sealed class PortalBot
         Console.WriteLine($"Activated: {requestedLabel}");
     }
 
-    private List<IWebElement> FindElementsAcrossFrames(By by)
+    private List<IWebElement> FindElementsAcrossFrames(By by) =>
+        FindElementsAcrossFrames(by, displayedOnly: true);
+
+    private List<IWebElement> FindElementsAcrossFrames(By by, bool displayedOnly)
     {
         var found = new List<IWebElement>();
         var visitedFrames = 0;
         _driver.SwitchTo().DefaultContent();
-        SearchCurrentFrame(by, found, ref visitedFrames, 0);
+        SearchCurrentFrame(by, found, ref visitedFrames, 0, displayedOnly);
         _driver.SwitchTo().DefaultContent();
         return found;
     }
 
-    private void SearchCurrentFrame(By by, List<IWebElement> found, ref int visitedFrames, int depth)
+    private void SearchCurrentFrame(
+        By by,
+        List<IWebElement> found,
+        ref int visitedFrames,
+        int depth,
+        bool displayedOnly)
     {
         if (depth > 12 || visitedFrames > 100) return;
-        try
-        {
-            foreach (var element in _driver.FindElements(by))
-            {
-                try
-                {
-                    if (element.Displayed) found.Add(element);
-                }
-                catch (StaleElementReferenceException) { }
-            }
 
-            var frames = _driver.FindElements(By.CssSelector("iframe,frame")).ToList();
-            foreach (var frame in frames)
+        foreach (var element in _driver.FindElements(by))
+        {
+            try
             {
-                if (++visitedFrames > 100) break;
-                try
+                if (!displayedOnly || element.Displayed)
+                    found.Add(element);
+            }
+            catch (StaleElementReferenceException) { }
+        }
+
+        var frames = _driver.FindElements(By.CssSelector("iframe,frame")).ToList();
+        foreach (var frame in frames)
+        {
+            if (++visitedFrames > 100) break;
+
+            var switched = false;
+            try
+            {
+                _driver.SwitchTo().Frame(frame);
+                switched = true;
+                SearchCurrentFrame(by, found, ref visitedFrames, depth + 1, displayedOnly);
+            }
+            catch (NoSuchFrameException) { }
+            catch (StaleElementReferenceException) { }
+            finally
+            {
+                if (switched)
                 {
-                    _driver.SwitchTo().Frame(frame);
-                    SearchCurrentFrame(by, found, ref visitedFrames, depth + 1);
+                    try { _driver.SwitchTo().ParentFrame(); }
+                    catch (NoSuchFrameException) { _driver.SwitchTo().DefaultContent(); }
                 }
-                catch (NoSuchFrameException) { }
-                finally { _driver.SwitchTo().ParentFrame(); }
             }
         }
-        catch (WebDriverException) { }
     }
 
     private void WaitForDocumentReady()
@@ -393,19 +440,40 @@ internal sealed class PortalBot
         builder.AppendLine($"URL: {SafeUrl()}");
         builder.AppendLine("Element metadata only. No input values, password values, cookies, or credentials are recorded.");
 
+        try
+        {
+            builder.AppendLine($"Window count: {_driver.WindowHandles.Count}");
+            builder.AppendLine($"Root document readyState: {((IJavaScriptExecutor)_driver).ExecuteScript("return document.readyState")}");
+            builder.AppendLine($"Root document input count: {_driver.FindElements(By.CssSelector("input")).Count}");
+            builder.AppendLine($"Root document frame count: {_driver.FindElements(By.CssSelector("iframe,frame")).Count}");
+            builder.AppendLine($"Root document form count: {_driver.FindElements(By.TagName("form")).Count}");
+        }
+        catch (WebDriverException ex)
+        {
+            builder.AppendLine($"Root document metadata unavailable: {ex.GetType().Name}");
+        }
+
         var count = 0;
-        foreach (var element in FindElementsAcrossFrames(By.CssSelector("input,button,a,select,textarea,[role],label,iframe,frame")))
+        foreach (var element in FindElementsAcrossFrames(
+                     By.CssSelector("input,button,a,select,textarea,[role],label,iframe,frame,form"),
+                     displayedOnly: false))
         {
             if (count++ >= 1500) break;
             try
             {
                 var type = Attr(element, "type");
-                if (type.Equals("password", StringComparison.OrdinalIgnoreCase)) continue;
-                builder.AppendLine($"tag={element.TagName}; type={type}; text={Sanitize(element.Text)}; id={Sanitize(Attr(element, "id"))}; name={Sanitize(Attr(element, "name"))}; title={Sanitize(Attr(element, "title"))}; role={Sanitize(Attr(element, "role"))}; aria-label={Sanitize(Attr(element, "aria-label"))}; displayed={element.Displayed}");
+                // Never read or log value, text, password, cookie, or form contents.
+                builder.AppendLine(
+                    $"tag={element.TagName}; type={Sanitize(type)}; " +
+                    $"id={Sanitize(Attr(element, "id"))}; name={Sanitize(Attr(element, "name"))}; " +
+                    $"title={Sanitize(Attr(element, "title"))}; role={Sanitize(Attr(element, "role"))}; " +
+                    $"aria-label={Sanitize(Attr(element, "aria-label"))}; displayed={element.Displayed}");
             }
             catch (StaleElementReferenceException) { }
+            catch (WebDriverException) { }
         }
 
+        builder.AppendLine($"DOM elements recorded: {count}");
         File.WriteAllText(path, builder.ToString(), Encoding.UTF8);
         return path;
     }
