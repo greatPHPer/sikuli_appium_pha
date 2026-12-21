@@ -38,9 +38,9 @@ internal static class Program
             if (!execute && !probe)
             {
                 Console.WriteLine("DRY RUN — no credential file is opened, no browser is opened and no controls are clicked.");
-                Console.WriteLine($"Credential source: {config.CredentialFileName} in the one open File Explorer folder");
-                Console.WriteLine("Credential layout: line 1 = URL, line 2 = username, line 3 = password");
-                Console.WriteLine("Credential values are not displayed or logged.");
+                Console.WriteLine($"Portal URL source: first line of {config.CredentialFileName} in the one open File Explorer folder");
+                Console.WriteLine("SAP authentication: manual only; the bot does not read or submit credentials.");
+                Console.WriteLine($"Pause after UI actions: {config.InteractionPauseMilliseconds} ms (for page/UI stability).");
                 Console.WriteLine("Browser automation: direct Microsoft Edge launch + Windows UI Automation (no Selenium/IEDriver).");
                 Console.WriteLine($"Supplier: {config.Supplier}");
                 Console.WriteLine($"Planning date: {config.GetPlanningDate().ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture)}");
@@ -55,15 +55,15 @@ internal static class Program
             }
 
             var repoRoot = Directory.GetCurrentDirectory();
-            using var credentials = CredentialFileReader.LoadFromOpenExplorer(config.CredentialFileName);
+            var portalAddress = CredentialFileReader.LoadPortalAddressFromOpenExplorer(config.CredentialFileName);
 
-            var browserWindow = BrowserWindowLauncher.Launch(config, credentials.PortalUrl);
+            var browserWindow = BrowserWindowLauncher.Launch(config, portalAddress.PortalUrl);
             var bot = new PortalBot(config, browserWindow, repoRoot);
 
             if (probe)
-                bot.Probe(credentials);
+                bot.Probe();
             else
-                bot.Run(credentials);
+                bot.Run();
 
             if (config.LeaveBrowserOpen)
             {
