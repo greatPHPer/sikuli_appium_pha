@@ -36,8 +36,10 @@ internal sealed class PortalBot
         _outputDirectory = Path.IsPathRooted(expanded)
             ? expanded
             : Path.GetFullPath(Path.Combine(repoRoot, expanded));
-        _wait = new WebDriverWait(new SystemClock(), driver, TimeSpan.FromSeconds(config.WaitSeconds),
-            TimeSpan.FromMilliseconds(Math.Max(300, config.InteractionPauseMilliseconds / 2)));
+        _wait = new WebDriverWait(driver, TimeSpan.FromSeconds(config.WaitSeconds))
+        {
+            PollingInterval = TimeSpan.FromMilliseconds(Math.Max(300, config.InteractionPauseMilliseconds / 2))
+        };
         _wait.IgnoreExceptionTypes(typeof(NoSuchElementException), typeof(StaleElementReferenceException),
             typeof(NoSuchFrameException));
     }
