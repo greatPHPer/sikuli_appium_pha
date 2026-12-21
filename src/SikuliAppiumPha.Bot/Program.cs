@@ -115,8 +115,8 @@ internal static class Program
         Console.WriteLine("PHA Sub-Daily Requirements Bot");
         Console.WriteLine("  (no arguments)  Print a dry-run plan; never reads credentials or opens a browser");
         Console.WriteLine("  --dry-run        Print a dry-run plan");
-        Console.WriteLine("  --probe          Read credentials, open Edge, and inspect controls without running reports");
-        Console.WriteLine("  --execute        Read credentials, open Edge, and execute enabled plant reports");
+        Console.WriteLine("  --probe          Open Edge, wait for manual SAP sign-in, and inspect controls");
+        Console.WriteLine("  --execute        Open Edge, wait for manual SAP sign-in, and run enabled plant reports");
         Console.WriteLine("  --config <path>  Optional external JSON configuration override");
     }
 }
