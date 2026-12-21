@@ -16,6 +16,7 @@ internal sealed class BotConfig
     public bool OverwriteExisting { get; set; }
     public bool LeaveBrowserOpen { get; set; } = true;
     public int WaitSeconds { get; set; } = 35;
+    public int InteractionPauseMilliseconds { get; set; } = 1000;
     public List<PlantJob> Plants { get; set; } = [];
 
     private const string EmbeddedDefaultsResource = "SikuliAppiumPha.Bot.DefaultAppSettings.json";
@@ -80,6 +81,9 @@ internal sealed class BotConfig
 
         if (WaitSeconds < 5 || WaitSeconds > 300)
             throw new InvalidOperationException("waitSeconds must be between 5 and 300.");
+
+        if (InteractionPauseMilliseconds < 250 || InteractionPauseMilliseconds > 5000)
+            throw new InvalidOperationException("interactionPauseMilliseconds must be between 250 and 5000.");
 
         var enabled = Plants.Where(p => p.Enabled).ToList();
         if (enabled.Count == 0)
