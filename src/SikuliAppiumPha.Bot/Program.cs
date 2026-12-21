@@ -154,8 +154,8 @@ internal static class Program
         Console.WriteLine("PHA Sub-Daily Requirements Bot");
         Console.WriteLine("  (no arguments)  Print a dry-run plan; never reads credentials or opens a browser");
         Console.WriteLine("  --dry-run        Print a dry-run plan");
-        Console.WriteLine("  --probe          Attach to Edge IE mode, wait for manual SAP login, and inspect DOM controls");
-        Console.WriteLine("  --execute        Attach to Edge IE mode, wait for manual SAP login, and run enabled plant reports");
+        Console.WriteLine("  --probe          Launch the IEDriver-controlled Edge IE-mode session, sign in from the local file, and inspect DOM controls");
+        Console.WriteLine("  --execute        Launch the IEDriver-controlled Edge IE-mode session, sign in from the local file, and run enabled reports");
         Console.WriteLine("  --config <path>  Optional external JSON configuration override");
     }
 }
