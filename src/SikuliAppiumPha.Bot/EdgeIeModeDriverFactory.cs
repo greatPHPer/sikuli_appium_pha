@@ -49,7 +49,7 @@ internal static class EdgeIeModeDriverFactory
             EdgeExecutablePath = edgePath,
             IgnoreZoomLevel = true,
             InitialBrowserUrl = initialPortalUrl,
-            PageLoadStrategy = PageLoadStrategy.Eager
+            PageLoadStrategy = PageLoadStrategy.None
         };
         options.BrowserAttachTimeout = TimeSpan.FromSeconds(Math.Max(30, config.WaitSeconds));
 
