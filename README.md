@@ -30,9 +30,11 @@ The workflow copies the EXE into an otherwise empty test folder and runs its --d
 
 ## Credential-file sign-in
 
-The bot reads credentials from a separate local text file:
+The bot reads only the portal URL from the first line of a separate local text file:
 
 **Chennai_HMIURL_t00e13.txt**
+
+SAP sign-in is manual. The bot does not read, store, type, or submit the username/password. For safety, remove the old username and password lines from the file if they are no longer needed; only the portal URL is used.
 
 The file must be in the folder currently shown by the one open File Explorer window. Before starting the bot:
 
@@ -40,21 +42,17 @@ The file must be in the folder currently shown by the one open File Explorer win
 2. Navigate that window to the folder containing the credential file.
 3. Close other File Explorer folder windows.
 
-The file must contain these three lines, in this exact order:
+The first line must contain the full HTTP or HTTPS portal URL. Any additional lines are ignored.
 
-1. Portal URL
-2. SAP username
-3. SAP password
-
-The bot uses Windows Shell automation to resolve the current folder path. It opens the credential file in Notepad so the operator can see which file is being used, then reads the three lines directly from disk. Credential values are never printed in the console or included in the UI Automation diagnostic.
+The bot uses Windows Shell automation to resolve the current folder path and reads only line 1. It does not launch Notepad. The username/password are entered manually by the operator in Edge and are never read by the bot.
 
 **Security precautions:**
 - Keep the credential text file outside the executable and outside the Git repository.
 - Never commit or upload the file.
 - Restrict access to the local text file using Windows file permissions.
-- The bot does not save the username or password into its embedded configuration.
-- The password character buffer is cleared when the credential object is disposed. Windows UI Automation's Value pattern accepts a string for entry, so the password necessarily exists temporarily as a managed string during login.
-- When credentials change, edit the local text file. No source-code change or rebuild is required.
+- The bot does not read or store the username or password.
+- Keep SAP credentials in an approved password manager or other organisation-approved credential store, not in this portal URL file.
+- When the portal URL changes, edit line 1. No source-code change or rebuild is required.
 
 If the file is missing, malformed, or the number of open File Explorer folders is not exactly one, the bot stops before launching Edge.
 
@@ -71,8 +69,8 @@ The bot does not use IEDriverServer, so the Selenium Protected Mode validation e
 
 The demonstrated report workflow is:
 
-1. Open the portal URL from credential-file line 1.
-2. Sign in using credential-file lines 2 and 3 when the login form exposes one username field, one password field and one unambiguous login action through Windows UI Automation.
+1. Open the portal URL from file line 1.
+2. The operator signs in manually in the Edge window. The bot waits for the authenticated SAP home page and never submits login credentials.
 3. Open **Materials & Production (HTML)** → **Supplier Procurement (H)** → **Display Sub-Daily Requirements (H)**.
 4. Run the report for each demonstrated plant using supplier **T00E**, the planning date, the plant-specific version, **Timely**, and **Plant Wise**.
 5. Select **Excel Download**, save the generated workbook into SapWorkDir, then use the report's normal **Back** control to return to the selection form.
@@ -122,13 +120,13 @@ After a successful dry run, run:
 The bot will:
 
 1. Resolve the one open File Explorer folder.
-2. Open the credential file in Notepad and read the portal URL, username and password from lines 1–3.
+2. Read only the portal URL from line 1 of the file.
 3. Start Microsoft Edge directly with the portal URL, without Selenium or IEDriverServer.
-4. Wait for the Edge accessibility tree and inspect whether the SAP page is already authenticated or exposes a recognisable login form.
-5. If the login form exposes exactly one username field, one password field and one login action, enter the credentials and submit.
+4. Wait for the SAP page to expose its accessibility tree.
+5. Ask you to sign in manually in Edge. After the SAP home page is visible, return to the terminal and press Enter.
 6. Write accessible control names and control types to artifacts\uia-diagnostic.txt.
 
-The diagnostic intentionally omits Edit control values and password contents. It does not click report menus or execute reports.
+The diagnostic omits editable control values. Probe mode does not click report menus or execute reports.
 
 **Important first-probe limitation:** the SAP portal may expose only some of its IE-mode controls through Windows UI Automation. If a label or field is not exposed accessibly, the probe will stop and the diagnostic will show what Windows can see. In that case the next step is to adapt the affected control using the actual accessibility output or a supervised visual/keyboard method. Do not run --execute until the probe and page controls have been verified on the target computer.
 
@@ -160,8 +158,9 @@ Configurable values include:
 - plants: enabled plants and SAP versions.
 - overwriteExisting: defaults to false.
 - leaveBrowserOpen: defaults to true.
+- interactionPauseMilliseconds: defaults to 1000 ms after UI actions, to allow SAP controls to settle. This is a fixed reliability pause, not a bot-detection workaround.
 
-The portal URL is not stored in configuration: line 1 of the credential file is authoritative.
+The portal URL is not stored in configuration: line 1 of the portal settings file is authoritative. SAP credentials are not read by the bot.
 
 ## Build from source
 
@@ -185,6 +184,8 @@ The standalone distributable is the EXE by itself. Copy only that file to a clea
 The first probe writes artifacts\uia-diagnostic.txt. It lists accessible control names, automation IDs, class names and control types, but does not read textbox values.
 
 Windows UI Automation is the primary interaction layer. It tries the UI Automation Invoke, Selection and Toggle patterns, then uses an element's reported clickable point only as a fallback. It does not use taskbar icon images or fixed screen coordinates for browser controls.
+
+The bot uses a fixed interaction pause (default 1000 ms) after UI changes and waits for expected page/control states before continuing. These pauses are intended to improve rendering and UI reliability, not to disguise automation or avoid a site's security controls. If the portal reports "Temparary Unavailable" or "Temporarily Unavailable", the bot stops without retries or login attempts.
 
 SAP WebGUI and legacy ITS pages can vary between portal configurations. If an IE-mode page does not expose a control through Windows UI Automation, the implementation must be refined using the diagnostic from that machine. The Java Save In dialog continues to use the existing native Windows dialog automation.
 
