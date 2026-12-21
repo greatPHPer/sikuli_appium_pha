@@ -1,11 +1,10 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace SikuliAppiumPha.Bot;
 
 internal static class CredentialFileReader
 {
-    public static PortalCredentials LoadFromOpenExplorer(string fileName)
+    public static PortalAddress LoadPortalAddressFromOpenExplorer(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName) || !Path.GetFileName(fileName).Equals(fileName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("credentialFileName must be a filename only, not a path.");
@@ -16,49 +15,22 @@ internal static class CredentialFileReader
         if (!File.Exists(credentialPath))
         {
             throw new FileNotFoundException(
-                $"The credential file '{fileName}' was not found in the currently open File Explorer directory: {explorerDirectory}",
+                $"The portal settings file '{fileName}' was not found in the currently open File Explorer directory: {explorerDirectory}",
                 credentialPath);
         }
 
-        // Open the exact file in Notepad so the operator can see which credential file is being used.
-        // Values are read directly from disk; they are never copied to the clipboard or printed.
-        var notepad = Process.Start(new ProcessStartInfo
-        {
-            FileName = "notepad.exe",
-            UseShellExecute = true,
-            Arguments = "\"" + credentialPath.Replace("\"", "\\\"") + "\""
-        });
-
-        if (notepad is null)
-            throw new InvalidOperationException("Windows could not open the credential file in Notepad.");
-
-        Thread.Sleep(500);
-
-        var lines = File.ReadAllLines(credentialPath);
-        if (lines.Length < 3)
-            throw new InvalidDataException(
-                $"The credential file '{fileName}' must contain at least three lines: portal URL, username, and password.");
-
-        var portalUrl = lines[0].Trim();
-        var username = lines[1].Trim();
-        var password = lines[2].ToCharArray();
+        // Read only the portal URL. Manual SAP sign-in is required; this program
+        // deliberately does not read, store, or submit the username and password.
+        var portalUrl = File.ReadLines(credentialPath).FirstOrDefault()?.Trim();
 
         if (!Uri.TryCreate(portalUrl, UriKind.Absolute, out var parsedUrl) ||
             (parsedUrl.Scheme != Uri.UriSchemeHttps && parsedUrl.Scheme != Uri.UriSchemeHttp))
         {
-            Array.Clear(password, 0, password.Length);
             throw new InvalidDataException(
                 $"The first line of '{fileName}' must be a valid HTTP or HTTPS portal URL.");
         }
 
-        if (string.IsNullOrWhiteSpace(username) || password.Length == 0)
-        {
-            Array.Clear(password, 0, password.Length);
-            throw new InvalidDataException(
-                $"The second and third lines of '{fileName}' must contain a username and password.");
-        }
-
-        return new PortalCredentials(portalUrl, username, password, credentialPath);
+        return new PortalAddress(portalUrl!, credentialPath);
     }
 }
 
@@ -156,36 +128,14 @@ internal static class ExplorerFolderLocator
     }
 }
 
-internal sealed class PortalCredentials : IDisposable
+internal sealed class PortalAddress
 {
-    private char[] _password;
-    private bool _disposed;
-
     public string PortalUrl { get; }
-    public string Username { get; }
-    public string CredentialPath { get; }
+    public string SettingsPath { get; }
 
-    public PortalCredentials(string portalUrl, string username, char[] password, string credentialPath)
+    public PortalAddress(string portalUrl, string settingsPath)
     {
         PortalUrl = portalUrl;
-        Username = username;
-        _password = password;
-        CredentialPath = credentialPath;
-    }
-
-    public string GetPasswordForLogin()
-    {
-        if (_disposed) throw new ObjectDisposedException(nameof(PortalCredentials));
-        return new string(_password);
-    }
-
-    public void Dispose()
-    {
-        if (_disposed)
-            return;
-
-        Array.Clear(_password, 0, _password.Length);
-        _password = [];
-        _disposed = true;
+        SettingsPath = settingsPath;
     }
 }
