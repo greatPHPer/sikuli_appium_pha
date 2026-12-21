@@ -44,23 +44,23 @@ internal sealed class PortalBot
             typeof(NoSuchFrameException));
     }
 
-    public void Probe()
+    public void Probe(PortalCredentials credentials)
     {
         WaitForDocumentReady();
         ThrowIfPortalUnavailable();
-        EnsureManualAuthentication();
+        EnsureAuthentication(credentials);
         WaitForDocumentReady();
         var path = WriteDomDiagnostic();
         Console.WriteLine($"Selenium DOM diagnostic saved to: {path}");
-        Console.WriteLine("The diagnostic records element metadata only. Input values and credentials are never read.");
+        Console.WriteLine("The diagnostic records element metadata only. Input values and credentials are never recorded.");
         Console.WriteLine("Probe complete. No report menus or report actions were clicked.");
     }
 
-    public void Run()
+    public void Run(PortalCredentials credentials)
     {
         WaitForDocumentReady();
         ThrowIfPortalUnavailable();
-        EnsureManualAuthentication();
+        EnsureAuthentication(credentials);
 
         ClickExact(MenuMaterials);
         ClickExact(MenuSupplierProcurement);
@@ -111,9 +111,10 @@ internal sealed class PortalBot
         Console.WriteLine("All enabled plant reports completed.");
     }
 
-    private void EnsureManualAuthentication()
+    private void EnsureAuthentication(PortalCredentials credentials)
     {
         ThrowIfPortalUnavailable();
+
         if (IsAuthenticated())
         {
             Console.WriteLine("An authenticated SAP session appears to be active.");
@@ -121,18 +122,71 @@ internal sealed class PortalBot
         }
 
         if (!IsLoginPage())
-            Console.WriteLine("SAP page is loaded, but its authentication state is not yet recognised.");
+        {
+            var diagnostic = WriteDomDiagnostic();
+            throw new InvalidOperationException(
+                "SAP login fields were not detected. No credentials were submitted. " +
+                $"Review the DOM diagnostic: {diagnostic}");
+        }
 
-        Console.WriteLine();
-        Console.WriteLine("MANUAL SIGN-IN REQUIRED");
-        Console.WriteLine("Complete the SAP login in the open Edge IE-mode window yourself.");
-        Console.WriteLine("This program does not read, type, or submit your SAP username or password.");
-        Console.WriteLine("After the SAP home page is visible, return to this terminal and press Enter.");
-        Console.ReadLine();
+        Console.WriteLine("SAP login form detected. Submitting credentials loaded from the local three-line settings file.");
+        Console.WriteLine("The username and password will not be displayed or written to diagnostics.");
 
-        WaitFor(() => IsAuthenticated(),
-            "SAP login could not be confirmed. No credentials were entered and no report actions were taken.");
-        Console.WriteLine("SAP home page detected.");
+        var username = FindById("logonuidfield");
+        var password = FindById("logonpassfield");
+        var submit = FindElementsAcrossFrames(By.Name("uidPasswordLogon"))
+            .Where(IsDisplayedAndEnabled)
+            .ToList();
+
+        if (username is null || password is null || submit.Count != 1)
+            throw new InvalidOperationException(
+                "The SAP login form did not expose one unambiguous username, password, and Log On control. No credentials were submitted.");
+
+        username.Clear();
+        username.SendKeys(credentials.Username);
+        password.Clear();
+        password.SendKeys(credentials.Password);
+        PauseForUiStability();
+
+        // Submit exactly once. Do not retry automatically if authentication fails.
+        submit[0].Click();
+        Console.WriteLine("SAP login form submitted once. Waiting for the authenticated portal.");
+
+        try
+        {
+            _wait.Until(_ =>
+            {
+                ThrowIfPortalUnavailable();
+                if (IsAuthenticated())
+                    return true;
+
+                if (IsLoginFailureVisible())
+                    throw new InvalidOperationException(
+                        "SAP rejected the supplied login or displayed an authentication error. " +
+                        "The bot will not retry. Check the account or password with your SAP administrator.");
+
+                return false;
+            });
+        }
+        catch (WebDriverTimeoutException ex)
+        {
+            var diagnostic = WriteDomDiagnostic();
+            throw new TimeoutException(
+                "SAP authentication was not confirmed after one login submission. No retry was attempted. " +
+                $"Review the SAP page and DOM diagnostic: {diagnostic}", ex);
+        }
+
+        Console.WriteLine("SAP authentication confirmed.");
+    }
+
+    private bool IsLoginFailureVisible()
+    {
+        var text = PageText();
+        return text.Contains("User authentication failed", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Invalid user", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Invalid password", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("incorrect password", StringComparison.OrdinalIgnoreCase) ||
+               text.Contains("Logon failed", StringComparison.OrdinalIgnoreCase);
     }
 
     private bool IsLoginPage()
