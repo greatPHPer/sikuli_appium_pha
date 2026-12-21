@@ -233,7 +233,9 @@ internal sealed class PortalBot
                text.Contains(MenuMaterials, StringComparison.OrdinalIgnoreCase);
     }
 
-    private IWebElement? FindById(string id) => FindElementsAcrossFrames(By.Id(id)).FirstOrDefault();
+    private IWebElement? FindById(string id) =>
+        FindElementsAcrossFrames(By.Id(id), displayedOnly: false)
+            .FirstOrDefault(IsDisplayedAndEnabled);
 
     private IWebElement? FindField(string label)
     {
@@ -338,10 +340,14 @@ internal sealed class PortalBot
         {
             try
             {
-                if (!displayedOnly || element.Displayed)
+                if (!displayedOnly || IsVisibleWithLegacyIeDom(element))
                     found.Add(element);
             }
             catch (StaleElementReferenceException) { }
+            catch (JavaScriptException)
+            {
+                // Selenium's isDisplayed atom is incompatible with some legacy IE document modes.
+            }
         }
 
         var frames = _driver.FindElements(By.CssSelector("iframe,frame")).ToList();
@@ -404,15 +410,22 @@ internal sealed class PortalBot
     private string PageText()
     {
         var parts = new List<string>();
-        foreach (var body in FindElementsAcrossFrames(By.TagName("body")))
+        foreach (var body in FindElementsAcrossFrames(By.TagName("body"), displayedOnly: false))
         {
             try
             {
-                var text = body.Text;
+                var text = ExecuteDomScript(
+                    "var e=arguments[0]; if(!e) return ''; " +
+                    "var t=(typeof e.innerText==='string') ? e.innerText : e.textContent; " +
+                    "return t || '';",
+                    body)?.ToString() ?? "";
+
                 if (!string.IsNullOrWhiteSpace(text))
                     parts.Add(text);
             }
             catch (StaleElementReferenceException) { }
+            catch (JavaScriptException) { }
+            catch (WebDriverException) { }
         }
         return string.Join("\\n", parts);
     }
@@ -438,6 +451,7 @@ internal sealed class PortalBot
         builder.AppendLine($"Captured: {DateTime.Now:O}");
         builder.AppendLine($"Title: {SafeTitle()}");
         builder.AppendLine($"URL: {SafeUrl()}");
+        builder.AppendLine(DocumentModeDescription());
         builder.AppendLine("Element metadata only. No input values, password values, cookies, or credentials are recorded.");
 
         try
@@ -488,24 +502,75 @@ internal sealed class PortalBot
         try { return _driver.Url; } catch { return ""; }
     }
 
-    private static string Attr(IWebElement element, string name)
+    private string Attr(IWebElement element, string name)
     {
-        try { return element.GetAttribute(name) ?? ""; } catch { return ""; }
+        try
+        {
+            return ExecuteDomScript(
+                "var e=arguments[0], n=arguments[1]; " +
+                "if(!e) return ''; " +
+                "var v=e.getAttribute ? e.getAttribute(n) : null; " +
+                "if(v===null || typeof v==='undefined') v=e[n]; " +
+                "return (v===null || typeof v==='undefined') ? '' : String(v);",
+                element, name)?.ToString() ?? "";
+        }
+        catch (WebDriverException) { return ""; }
     }
 
-    private static string ElementLabel(IWebElement element)
+    private string ElementLabel(IWebElement element)
     {
-        var text = element.Text;
-        if (string.IsNullOrWhiteSpace(text)) text = Attr(element, "value");
-        if (string.IsNullOrWhiteSpace(text)) text = Attr(element, "aria-label");
-        if (string.IsNullOrWhiteSpace(text)) text = Attr(element, "title");
-        return Regex.Replace(text ?? "", @"\s+", " ").Trim();
+        try
+        {
+            var text = ExecuteDomScript(
+                "var e=arguments[0]; if(!e) return ''; " +
+                "var t=(typeof e.innerText==='string') ? e.innerText : e.textContent; " +
+                "if(!t) t=e.value; " +
+                "if(!t && e.getAttribute) t=e.getAttribute('aria-label'); " +
+                "if(!t && e.getAttribute) t=e.getAttribute('title'); " +
+                "return t || '';",
+                element)?.ToString() ?? "";
+            return Regex.Replace(text, @"\s+", " ").Trim();
+        }
+        catch (WebDriverException) { return ""; }
     }
 
-    private static bool IsDisplayedAndEnabled(IWebElement element)
+    private bool IsDisplayedAndEnabled(IWebElement element)
     {
-        try { return element.Displayed && element.Enabled; }
+        try
+        {
+            return Convert.ToBoolean(ExecuteDomScript(
+                "var e=arguments[0]; if(!e || e.disabled===true) return false; " +
+                "var n=e; while(n && n.nodeType===1){ " +
+                "var s=n.currentStyle || (window.getComputedStyle ? window.getComputedStyle(n,null) : null); " +
+                "if(s && (s.display==='none' || s.visibility==='hidden')) return false; " +
+                "n=n.parentElement; } " +
+                "return !!(e.offsetWidth || e.offsetHeight || (e.getClientRects && e.getClientRects().length));",
+                element) ?? false);
+        }
         catch (StaleElementReferenceException) { return false; }
+        catch (JavaScriptException) { return false; }
+        catch (WebDriverException) { return false; }
+    }
+
+    private bool IsVisibleWithLegacyIeDom(IWebElement element) =>
+        IsDisplayedAndEnabled(element);
+
+    private object? ExecuteDomScript(string script, params object[] args) =>
+        ((IJavaScriptExecutor)_driver).ExecuteScript(script, args);
+
+    private string DocumentModeDescription()
+    {
+        try
+        {
+            var mode = ExecuteDomScript(
+                "return (typeof document.documentMode==='undefined') ? 'not reported' : String(document.documentMode);");
+            var compat = ExecuteDomScript("return document.compatMode || 'not reported';");
+            return $"Document mode: {mode}; compatMode: {compat}";
+        }
+        catch (WebDriverException ex)
+        {
+            return $"Document mode: unavailable ({ex.GetType().Name})";
+        }
     }
 
     private static string Sanitize(string value) =>
