@@ -119,7 +119,7 @@ After a successful dry run, run:
 The bot will:
 
 1. Resolve the one open File Explorer folder.
-2. Read only the portal URL from line 1 of the file.
+2. Read the portal URL, username, and password from lines 1–3 of the file.
 3. Start Edge with the portal URL using the user's existing Edge profile and IE-mode site configuration.
 4. Attach Selenium Internet Explorer Driver to the Edge IE-mode tab.
 5. If the SAP login form is displayed, fill the two credential fields from lines 2 and 3 and submit once. If a valid authenticated session is already active, skip login.
