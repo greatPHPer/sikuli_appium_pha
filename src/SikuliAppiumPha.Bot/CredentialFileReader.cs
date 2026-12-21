@@ -4,33 +4,41 @@ namespace SikuliAppiumPha.Bot;
 
 internal static class CredentialFileReader
 {
-    public static PortalAddress LoadPortalAddressFromOpenExplorer(string fileName)
+    public static PortalCredentials LoadFromOpenExplorer(string fileName)
     {
-        if (string.IsNullOrWhiteSpace(fileName) || !Path.GetFileName(fileName).Equals(fileName, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(fileName) ||
+            !Path.GetFileName(fileName).Equals(fileName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("credentialFileName must be a filename only, not a path.");
 
         var explorerDirectory = ExplorerFolderLocator.GetSingleOpenExplorerDirectory();
         var credentialPath = Path.Combine(explorerDirectory, fileName);
 
         if (!File.Exists(credentialPath))
-        {
             throw new FileNotFoundException(
                 $"The portal settings file '{fileName}' was not found in the currently open File Explorer directory: {explorerDirectory}",
                 credentialPath);
-        }
 
-        // Read only the portal URL. Manual SAP sign-in is required; this program
-        // deliberately does not read, store, or submit the username and password.
-        var portalUrl = File.ReadLines(credentialPath).FirstOrDefault()?.Trim();
+        var lines = File.ReadAllLines(credentialPath);
+        if (lines.Length < 3)
+            throw new InvalidDataException(
+                $"The portal settings file '{fileName}' must contain at least three lines: URL, username, and password.");
+
+        var portalUrl = lines[0].Trim();
+        var username = lines[1].Trim();
+        // Do not trim the password: leading/trailing spaces can be significant.
+        var password = lines[2];
 
         if (!Uri.TryCreate(portalUrl, UriKind.Absolute, out var parsedUrl) ||
             (parsedUrl.Scheme != Uri.UriSchemeHttps && parsedUrl.Scheme != Uri.UriSchemeHttp))
-        {
-            throw new InvalidDataException(
-                $"The first line of '{fileName}' must be a valid HTTP or HTTPS portal URL.");
-        }
+            throw new InvalidDataException($"The first line of '{fileName}' must be a valid HTTP or HTTPS portal URL.");
 
-        return new PortalAddress(portalUrl!, credentialPath);
+        if (string.IsNullOrWhiteSpace(username))
+            throw new InvalidDataException($"The second line of '{fileName}' must contain the SAP username.");
+
+        if (string.IsNullOrEmpty(password))
+            throw new InvalidDataException($"The third line of '{fileName}' must contain the SAP password.");
+
+        return new PortalCredentials(portalUrl, username, password, credentialPath);
     }
 }
 
@@ -109,11 +117,9 @@ internal static class ExplorerFolderLocator
         }
 
         if (directories.Count != 1)
-        {
             throw new InvalidOperationException(
                 $"Expected exactly one open File Explorer folder, but found {directories.Count}. " +
-                "Open one File Explorer window directly in the folder containing the credential file, and close other Explorer windows before starting the bot.");
-        }
+                "Open one File Explorer window directly in the folder containing the portal settings file, and close other Explorer windows before starting the bot.");
 
         return directories[0];
     }
@@ -128,14 +134,18 @@ internal static class ExplorerFolderLocator
     }
 }
 
-internal sealed class PortalAddress
+internal sealed class PortalCredentials
 {
     public string PortalUrl { get; }
+    public string Username { get; }
+    public string Password { get; }
     public string SettingsPath { get; }
 
-    public PortalAddress(string portalUrl, string settingsPath)
+    public PortalCredentials(string portalUrl, string username, string password, string settingsPath)
     {
         PortalUrl = portalUrl;
+        Username = username;
+        Password = password;
         SettingsPath = settingsPath;
     }
 }
