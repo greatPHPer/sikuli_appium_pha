@@ -8,14 +8,9 @@ The distributable is one file:
 
 **SikuliAppiumPha.Bot.exe**
 
-The executable contains the bot and its default report configuration. It uses Windows components already installed with Windows 10:
-- Microsoft Edge for the portal and the existing Edge IE-mode site configuration.
-- Windows UI Automation for browser/page controls.
-- Windows Forms keyboard support and Win32 APIs for native Windows dialogs.
+The executable contains the bot, Selenium dependencies, the default report configuration, and the official 32-bit Internet Explorer Driver Server. The driver is extracted into a unique temporary folder at runtime and is not written into the repository or the user's portal settings folder.
 
-There is **no Selenium dependency and no IEDriverServer**. The bot starts Edge directly with the portal URL from credential-file line 1. Edge decides whether the URL should use IE mode according to the site list and IE-mode settings already configured on that computer. The bot does not alter Edge's IE-mode policy or Windows security-zone settings.
-
-The application targets .NET Framework 4.8. Windows 10 May 2019 Update and later includes .NET Framework 4.8. The .NET SDK is needed only when building from source; it is not needed to run the published EXE on a supported Windows installation.
+The application targets .NET Framework 4.8. The Windows build uses Selenium WebDriver 4.55.0 and the Selenium project's official IEDriverServer 4.14.0.0 (32-bit, recommended). Microsoft Edge must already be installed and configured for the SAP portal's IE mode.
 
 ## Download the single EXE
 
@@ -26,52 +21,48 @@ GitHub Actions builds and verifies the executable after each push to main.
 3. Download the artifact named **PHA-SAP-Bot-Windows-single-exe**.
 4. Extract the artifact ZIP; it contains only **SikuliAppiumPha.Bot.exe**.
 
-The workflow copies the EXE into an otherwise empty test folder and runs its --dry-run mode before publishing the artifact.
+The workflow downloads IEDriverServer from the Selenium project's official release URL, embeds it and Selenium dependencies, copies the EXE into an otherwise empty test folder, and runs its --dry-run mode before publishing the artifact.
 
-## Credential-file sign-in
+## Portal URL and manual sign-in
 
 The bot reads only the portal URL from the first line of a separate local text file:
 
 **Chennai_HMIURL_t00e13.txt**
 
-SAP sign-in is manual. The bot does not read, store, type, or submit the username/password. For safety, remove the old username and password lines from the file if they are no longer needed; only the portal URL is used.
+SAP sign-in is manual. The bot does not read, store, type, or submit the username/password. Remove the old username and password lines from the file if they are no longer needed; only line 1 is used.
 
 The file must be in the folder currently shown by the one open File Explorer window. Before starting the bot:
 
 1. Open exactly one File Explorer window.
-2. Navigate that window to the folder containing the credential file.
+2. Navigate that window to the folder containing the portal URL file.
 3. Close other File Explorer folder windows.
 
-The first line must contain the full HTTP or HTTPS portal URL. Any additional lines are ignored.
-
-The bot uses Windows Shell automation to resolve the current folder path and reads only line 1. It does not launch Notepad. The username/password are entered manually by the operator in Edge and are never read by the bot.
+The first line must contain the full HTTP or HTTPS portal URL. Any additional lines are ignored. The bot uses Windows Shell automation to resolve the folder and reads only line 1. It does not launch Notepad.
 
 **Security precautions:**
-- Keep the credential text file outside the executable and outside the Git repository.
+- Keep the portal URL file outside the executable and outside the Git repository.
 - Never commit or upload the file.
-- Restrict access to the local text file using Windows file permissions.
+- Restrict access to the local file using Windows file permissions.
 - The bot does not read or store the username or password.
-- Keep SAP credentials in an approved password manager or other organisation-approved credential store, not in this portal URL file.
-- When the portal URL changes, edit line 1. No source-code change or rebuild is required.
+- Keep SAP credentials in an approved password manager or other organisation-approved credential store.
 
 If the file is missing, malformed, or the number of open File Explorer folders is not exactly one, the bot stops before launching Edge.
 
 ## Edge IE-mode setup
 
-Do not run --probe or --execute while the portal is showing "Temparary Unavailable" / "Temporarily Unavailable". First confirm that the same portal URL opens normally when you browse manually. If the unavailable page remains, stop and ask the SAP administrator to check access; the bot now also stops when it recognises that page.
+Before running the bot, confirm that the SAP portal URL opens normally when browsing manually in Edge and that the site is configured for IE mode by your organisation's Edge site list/policy.
 
-Before the first probe, open Edge manually and confirm that:
-- The SAP portal is listed under **edge://settings/defaultBrowser** under **Internet Explorer mode pages**, or is included in the applicable enterprise site list.
-- IE mode is enabled according to your organisation's Edge policy.
-- Opening the portal URL in Edge manually displays the IE-mode indicator when expected.
+The bot does not change Edge's IE-mode policy, enterprise site list, browser security zones, or Protected Mode settings. It does not use remote-debugging flags. It launches Edge with the portal URL, then attaches Selenium's Internet Explorer Driver to Edge IE mode using the documented `AttachToEdgeChrome` and `EdgeExecutablePath` options.
 
-The bot does not use IEDriverServer, so the Selenium Protected Mode validation error is removed from the browser startup path. Direct Edge startup does not force IE mode: the user's Edge IE-mode site configuration remains authoritative.
+If IEDriver reports inconsistent Protected Mode settings, the bot stops and explains that the security-zone configuration must be reviewed by the IT/SAP administrator. It deliberately does not enable the unstable `ignoreProtectedModeSettings` workaround.
+
+Do not run --probe or --execute while the portal is showing "Temparary Unavailable" / "Temporarily Unavailable". If the unavailable page remains during ordinary manual browsing, stop and ask the SAP administrator to check access. The bot stops if it recognises the unavailable-page text and does not retry.
 
 ## Workflow from the recording
 
 The demonstrated report workflow is:
 
-1. Open the portal URL from file line 1.
+1. Open the portal URL from file line 1 in Edge IE mode.
 2. The operator signs in manually in the Edge window. The bot waits for the authenticated SAP home page and never submits login credentials.
 3. Open **Materials & Production (HTML)** → **Supplier Procurement (H)** → **Display Sub-Daily Requirements (H)**.
 4. Run the report for each demonstrated plant using supplier **T00E**, the planning date, the plant-specific version, **Timely**, and **Plant Wise**.
@@ -87,7 +78,7 @@ The five plant/version pairs visible in the recording are:
 | HEF2 | 00 | Subhef2-Daily Requirements.xls |
 | HEF3 | 00 | Subhef3-Daily Requirements.xls |
 
-The folder view also showed existing HVF5 and HEF5 export files, but those two report runs were not demonstrated. They remain disabled in the embedded sample configuration.
+HVF5 and HEF5 were visible in the folder but were not run in the recording; they remain disabled in the embedded configuration.
 
 ## Safety exclusions and export behavior
 
@@ -97,106 +88,103 @@ The folder view also showed existing HVF5 and HEF5 export files, but those two r
 - The first SAP Java security prompt or any CAPTCHA/one-time security challenge is not automatically approved or bypassed. Review and complete such a prompt manually.
 - Existing exports are not silently overwritten. By default, a timestamped filename is used if the standard export filename already exists.
 - If overwriteExisting is enabled, the bot creates a timestamped backup before accepting an overwrite.
-- The exact Excel warning shown in the recording (the .xls extension does not match the file format) is handled by choosing **No**, matching the demonstrated safe choice.
+- The Excel warning shown in the recording (the .xls extension does not match the file format) is handled by choosing **No**, matching the demonstrated safe choice.
 
 ## Run the standalone EXE
 
 1. Extract **SikuliAppiumPha.Bot.exe** from the downloaded artifact ZIP to a folder of your choice.
-2. Open exactly one File Explorer window in the folder containing the credential file; close other Explorer folder windows.
+2. Open exactly one File Explorer window in the folder containing the portal URL file; close other Explorer folder windows.
 3. Open PowerShell in the EXE's folder and run the dry run:
 
 ~~~powershell
-.\SikuliAppiumPha.Bot.exe --dry-run
+.\\SikuliAppiumPha.Bot.exe --dry-run
 ~~~
 
-Dry-run does not open File Explorer, Notepad, the credential file, Edge, or SAP. It displays the embedded report plan.
+Dry-run does not open File Explorer, the portal URL file, Edge, or SAP. It displays the embedded report plan.
 
-### First live test: Edge launch, sign-in and accessibility probe
+### First live test: IE-mode attachment, manual sign-in and DOM probe
 
 After a successful dry run, run:
 
 ~~~powershell
-.\SikuliAppiumPha.Bot.exe --probe
+.\\SikuliAppiumPha.Bot.exe --probe
 ~~~
 
 The bot will:
 
 1. Resolve the one open File Explorer folder.
 2. Read only the portal URL from line 1 of the file.
-3. Start Microsoft Edge directly with the portal URL, without Selenium or IEDriverServer.
-4. Wait for the SAP page to expose its accessibility tree.
+3. Start Edge with the portal URL using the user's existing Edge profile and IE-mode site configuration.
+4. Attach Selenium Internet Explorer Driver to the Edge IE-mode tab.
 5. Ask you to sign in manually in Edge. After the SAP home page is visible, return to the terminal and press Enter.
-6. Write accessible control names and control types to artifacts\uia-diagnostic.txt.
+6. Write visible DOM control metadata to `artifacts\\selenium-dom-diagnostic.txt`.
 
-The diagnostic omits editable control values. Probe mode does not click report menus or execute reports.
+The diagnostic does not record input values, password values, cookies, or credentials. Probe mode does not click report menus or execute reports.
 
-**Important first-probe limitation:** the SAP portal may expose only some of its IE-mode controls through Windows UI Automation. If a label or field is not exposed accessibly, the probe will stop and the diagnostic will show what Windows can see. In that case the next step is to adapt the affected control using the actual accessibility output or a supervised visual/keyboard method. Do not run --execute until the probe and page controls have been verified on the target computer.
+**Important:** IEChooser previously confirmed that the SAP login HTML contains `logonForm`, `logonuidfield`, `logonpassfield`, and `uidPasswordLogon`. This implementation deliberately leaves the login controls to the operator. The report-selection page has not yet been inspected through Selenium on the target computer, so do not run --execute until a successful probe and the relevant report fields have been verified.
 
 ### Execute the reports
 
-Only after reviewing a successful probe and verifying that SAP controls are recognised, run:
+Only after reviewing a successful probe and confirming the report form controls are identified correctly, run:
 
 ~~~powershell
-.\SikuliAppiumPha.Bot.exe --execute
+.\\SikuliAppiumPha.Bot.exe --execute
 ~~~
 
-The first report run should be supervised. Confirm the supplier, plant, planning date, version, Timely and Plant Wise settings on screen before allowing all five jobs to complete.
+The first report run should be supervised. Confirm supplier, plant, planning date, version, Timely and Plant Wise settings on screen before allowing all five jobs to complete.
 
 ## Optional configuration override
 
-The EXE includes config/appsettings.example.json as its embedded default. You do not need to create an external config file.
+The EXE includes the sample configuration as an embedded default. You do not need to create an external config file.
 
-To override settings, create config\appsettings.json in the current working directory (or beside the EXE) using the sample file in the source repository. Alternatively, pass a specific file:
+To override settings, create `config\\appsettings.json` in the current working directory (or beside the EXE) using `config/appsettings.example.json` from the source repository. Alternatively:
 
 ~~~powershell
-.\SikuliAppiumPha.Bot.exe --config "D:\PHA\appsettings.json" --dry-run
+.\\SikuliAppiumPha.Bot.exe --config "D:\\PHA\\appsettings.json" --dry-run
 ~~~
 
 Configurable values include:
 - credentialFileName: default Chennai_HMIURL_t00e13.txt.
 - edgeExecutablePath: set only if Edge is installed in a non-standard location.
-- outputDirectory: default %USERPROFILE%\SapWorkDir.
+- ieDriverDirectory: optional folder containing an official IEDriverServer.exe for source runs; the GitHub artifact embeds its own copy.
+- outputDirectory: default %USERPROFILE%\\SapWorkDir.
 - planningDate: today or a date in yyyy-MM-dd format.
 - plants: enabled plants and SAP versions.
 - overwriteExisting: defaults to false.
 - leaveBrowserOpen: defaults to true.
 - interactionPauseMilliseconds: defaults to 1000 ms after UI actions, to allow SAP controls to settle. This is a fixed reliability pause, not a bot-detection workaround.
 
-The portal URL is not stored in configuration: line 1 of the portal settings file is authoritative. SAP credentials are not read by the bot.
+The portal URL is not stored in configuration: line 1 of the portal URL file is authoritative. SAP credentials are not read by the bot.
 
 ## Build from source
 
-Building requires the .NET SDK. There is no Selenium or browser-driver NuGet package in this application.
+Building requires the .NET SDK. To create the same single-EXE package locally, download the official 32-bit IEDriverServer 4.14.0.0 ZIP from the Selenium downloads page, extract `IEDriverServer.exe` into `drivers\\`, then:
 
 ~~~powershell
 git clone https://github.com/greatPHPer/sikuli_appium_pha.git
 cd sikuli_appium_pha
 dotnet restore
-dotnet build --configuration Release
+dotnet build --configuration Release -p:RequireEmbeddedIeDriver=true
 ~~~
 
 The build output EXE is:
 
-src\SikuliAppiumPha.Bot\bin\Release\net48\SikuliAppiumPha.Bot.exe
-
-The standalone distributable is the EXE by itself. Copy only that file to a clean folder and run --dry-run.
+`src\\SikuliAppiumPha.Bot\\bin\\Release\\net48\\SikuliAppiumPha.Bot.exe`
 
 ## Diagnostics and limitations
 
-The first probe writes artifacts\uia-diagnostic.txt. It lists accessible control names, automation IDs, class names and control types, but does not read textbox values.
+The first probe writes `artifacts\\selenium-dom-diagnostic.txt`. It lists visible element tags, types, IDs, names, titles, roles and ARIA labels. It never reads textbox values or passwords.
 
-Windows UI Automation is the primary interaction layer. It tries the UI Automation Invoke, Selection and Toggle patterns, then uses an element's reported clickable point only as a fallback. It does not use taskbar icon images or fixed screen coordinates for browser controls.
+The bot uses Selenium DOM interactions and recursively checks nested frames for report controls. It waits for document readiness and expected page/control states before continuing. It uses a fixed configurable pause after UI changes for rendering and reliability. It is not designed to bypass site security or bot-detection controls.
 
-The bot uses a fixed interaction pause (default 1000 ms) after UI changes and waits for expected page/control states before continuing. These pauses are intended to improve rendering and UI reliability, not to disguise automation or avoid a site's security controls. If the portal reports "Temparary Unavailable" or "Temporarily Unavailable", the bot stops without retries or login attempts.
-
-SAP WebGUI and legacy ITS pages can vary between portal configurations. If an IE-mode page does not expose a control through Windows UI Automation, the implementation must be refined using the diagnostic from that machine. The Java Save In dialog continues to use the existing native Windows dialog automation.
-
-This is an initial native-UIA implementation. It has not yet been validated against the live SAP portal on the target computer. Do not start with --execute before a successful probe.
+SAP WebGUI/ITS pages can vary by portal configuration. The login DOM has been inspected from IEChooser, but the report selection and result DOM still need to be verified on the target machine. The Java Save In dialog continues to use the existing native Windows dialog automation.
 
 ## GitHub build validation
 
 The GitHub Actions workflow:
-- Restores and builds the Windows .NET Framework 4.8 application.
+- Downloads the official 32-bit Selenium IEDriverServer 4.14.0.0 release.
+- Restores and builds the Windows .NET Framework 4.8 application with Selenium 4.55.0.
+- Embeds managed Selenium dependencies and IEDriverServer into the EXE.
 - Copies only the final EXE into an otherwise empty test folder.
-- Runs --dry-run from that folder to verify embedded defaults.
+- Runs --dry-run to verify embedded defaults.
 - Uploads the verified standalone EXE as the PHA-SAP-Bot-Windows-single-exe artifact.
