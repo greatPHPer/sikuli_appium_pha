@@ -89,7 +89,7 @@ internal static class Program
         }
         finally
         {
-            if (driver is not null)
+            if (driver is not null && !BotConfigLeaveBrowserOpen(args))
             {
                 try { driver.Quit(); }
                 catch (WebDriverException) { }
@@ -98,9 +98,21 @@ internal static class Program
 
             EdgeIeModeDriverFactory.CleanupExtractedDriver();
 
-            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CI")))
+            if (driver is not null && !BotConfigLeaveBrowserOpen(args))
                 BrowserWindowLauncher.CloseWindow(browserWindow);
         }
+    }
+
+    private static bool BotConfigLeaveBrowserOpen(string[] args)
+    {
+        // The default is true. An explicit config can set false; the process keeps
+        // the browser attached when true so the operator can inspect the SAP page.
+        var explicitConfig = GetOption(args, "--config");
+        var configPath = explicitConfig is not null
+            ? Path.GetFullPath(explicitConfig)
+            : FindOptionalConfigPath();
+        try { return BotConfig.Load(configPath).LeaveBrowserOpen; }
+        catch { return true; }
     }
 
     private static string FindOptionalConfigPath()
