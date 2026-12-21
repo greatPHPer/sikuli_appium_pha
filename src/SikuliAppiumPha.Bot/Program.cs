@@ -43,7 +43,7 @@ internal static class Program
             {
                 Console.WriteLine("DRY RUN — no credential file is opened, no browser is opened and no controls are clicked.");
                 Console.WriteLine($"Portal URL source: first line of {config.CredentialFileName} in the one open File Explorer folder");
-                Console.WriteLine("SAP authentication: manual only; the bot does not read or submit credentials.");
+                Console.WriteLine("SAP authentication: automatic from lines 2 and 3 of the local portal settings file.");
                 Console.WriteLine("Browser automation: Selenium Internet Explorer Driver attached to Edge IE mode.");
                 Console.WriteLine($"Pause after UI actions: {config.InteractionPauseMilliseconds} ms (for page/UI stability).");
                 Console.WriteLine($"Supplier: {config.Supplier}");
@@ -54,23 +54,23 @@ internal static class Program
                 foreach (var plant in enabledPlants)
                     Console.WriteLine($"  {plant.Code} / version {plant.Version} -> Sub{plant.Code.ToLowerInvariant()}-Daily Requirements.xls");
                 Console.WriteLine();
-                Console.WriteLine("Run with --probe to attach to Edge IE mode, sign in manually, and inspect SAP DOM controls.");
+                Console.WriteLine("Run with --probe to attach to Edge IE mode, sign in from the local settings file, and inspect SAP DOM controls.");
                 Console.WriteLine("Run with --execute only after a successful probe on this computer.");
                 return 0;
             }
 
             var repoRoot = Directory.GetCurrentDirectory();
-            var portalAddress = CredentialFileReader.LoadPortalAddressFromOpenExplorer(config.CredentialFileName);
+            var credentials = CredentialFileReader.LoadFromOpenExplorer(config.CredentialFileName);
 
             // Launch the portal using the user's existing Edge profile and enterprise IE-mode site list.
-            browserWindow = BrowserWindowLauncher.Launch(config, portalAddress.PortalUrl);
+            browserWindow = BrowserWindowLauncher.Launch(config, credentials.PortalUrl);
             driver = EdgeIeModeDriverFactory.Create(config, repoRoot);
             var bot = new PortalBot(config, driver, repoRoot);
 
             if (probe)
-                bot.Probe();
+                bot.Probe(credentials);
             else
-                bot.Run();
+                bot.Run(credentials);
 
             if (config.LeaveBrowserOpen)
             {
