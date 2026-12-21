@@ -302,12 +302,18 @@ internal sealed class PortalBot
 
     private string PageText()
     {
-        try
+        var parts = new List<string>();
+        foreach (var body in FindElementsAcrossFrames(By.TagName("body")))
         {
-            var text = _driver.FindElement(By.TagName("body")).Text;
-            return text ?? "";
+            try
+            {
+                var text = body.Text;
+                if (!string.IsNullOrWhiteSpace(text))
+                    parts.Add(text);
+            }
+            catch (StaleElementReferenceException) { }
         }
-        catch (WebDriverException) { return ""; }
+        return string.Join("\\n", parts);
     }
 
     private void ThrowIfPortalUnavailable()
