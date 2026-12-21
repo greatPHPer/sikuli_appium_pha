@@ -1,3 +1,5 @@
+using OpenQA.Selenium;
+
 namespace SikuliAppiumPha.Bot;
 
 internal static class Program
@@ -5,6 +7,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        IWebDriver? driver = null;
+        var browserWindow = IntPtr.Zero;
         try
         {
             if (args.Any(a => a.Equals("--help", StringComparison.OrdinalIgnoreCase) ||
@@ -40,8 +44,8 @@ internal static class Program
                 Console.WriteLine("DRY RUN — no credential file is opened, no browser is opened and no controls are clicked.");
                 Console.WriteLine($"Portal URL source: first line of {config.CredentialFileName} in the one open File Explorer folder");
                 Console.WriteLine("SAP authentication: manual only; the bot does not read or submit credentials.");
+                Console.WriteLine("Browser automation: Selenium Internet Explorer Driver attached to Edge IE mode.");
                 Console.WriteLine($"Pause after UI actions: {config.InteractionPauseMilliseconds} ms (for page/UI stability).");
-                Console.WriteLine("Browser automation: direct Microsoft Edge launch + Windows UI Automation (no Selenium/IEDriver).");
                 Console.WriteLine($"Supplier: {config.Supplier}");
                 Console.WriteLine($"Planning date: {config.GetPlanningDate().ToString("dd.MM.yyyy", System.Globalization.CultureInfo.InvariantCulture)}");
                 Console.WriteLine($"Selection: {config.SelectionMode} / {config.PlantScope}");
@@ -50,15 +54,18 @@ internal static class Program
                 foreach (var plant in enabledPlants)
                     Console.WriteLine($"  {plant.Code} / version {plant.Version} -> Sub{plant.Code.ToLowerInvariant()}-Daily Requirements.xls");
                 Console.WriteLine();
-                Console.WriteLine("Run with --probe to open Edge and inspect its accessibility tree, or --execute to run reports.");
+                Console.WriteLine("Run with --probe to attach to Edge IE mode, sign in manually, and inspect SAP DOM controls.");
+                Console.WriteLine("Run with --execute only after a successful probe on this computer.");
                 return 0;
             }
 
             var repoRoot = Directory.GetCurrentDirectory();
             var portalAddress = CredentialFileReader.LoadPortalAddressFromOpenExplorer(config.CredentialFileName);
 
-            var browserWindow = BrowserWindowLauncher.Launch(config, portalAddress.PortalUrl);
-            var bot = new PortalBot(config, browserWindow, repoRoot);
+            // Launch the portal using the user's existing Edge profile and enterprise IE-mode site list.
+            browserWindow = BrowserWindowLauncher.Launch(config, portalAddress.PortalUrl);
+            driver = EdgeIeModeDriverFactory.Create(config, repoRoot);
+            var bot = new PortalBot(config, driver, repoRoot);
 
             if (probe)
                 bot.Probe();
@@ -67,12 +74,8 @@ internal static class Program
 
             if (config.LeaveBrowserOpen)
             {
-                Console.WriteLine("Review the SAP browser session. Press Enter to finish (Edge will remain open).");
+                Console.WriteLine("Review the SAP browser session. Press Enter to finish; Edge will remain open.");
                 Console.ReadLine();
-            }
-            else
-            {
-                BrowserWindowLauncher.CloseWindow(browserWindow);
             }
 
             return 0;
@@ -83,6 +86,20 @@ internal static class Program
             Console.Error.WriteLine("BOT STOPPED:");
             Console.Error.WriteLine(ex.ToString());
             return 1;
+        }
+        finally
+        {
+            if (driver is not null)
+            {
+                try { driver.Quit(); }
+                catch (WebDriverException) { }
+                driver.Dispose();
+            }
+
+            EdgeIeModeDriverFactory.CleanupExtractedDriver();
+
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CI")))
+                BrowserWindowLauncher.CloseWindow(browserWindow);
         }
     }
 
@@ -115,8 +132,8 @@ internal static class Program
         Console.WriteLine("PHA Sub-Daily Requirements Bot");
         Console.WriteLine("  (no arguments)  Print a dry-run plan; never reads credentials or opens a browser");
         Console.WriteLine("  --dry-run        Print a dry-run plan");
-        Console.WriteLine("  --probe          Open Edge, wait for manual SAP sign-in, and inspect controls");
-        Console.WriteLine("  --execute        Open Edge, wait for manual SAP sign-in, and run enabled plant reports");
+        Console.WriteLine("  --probe          Attach to Edge IE mode, wait for manual SAP login, and inspect DOM controls");
+        Console.WriteLine("  --execute        Attach to Edge IE mode, wait for manual SAP login, and run enabled plant reports");
         Console.WriteLine("  --config <path>  Optional external JSON configuration override");
     }
 }
