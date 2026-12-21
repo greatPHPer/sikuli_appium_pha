@@ -58,6 +58,8 @@ If the file is missing, malformed, or the number of open File Explorer folders i
 
 ## Edge IE-mode setup
 
+Do not run --probe or --execute while the portal is showing "Temparary Unavailable" / "Temporarily Unavailable". First confirm that the same portal URL opens normally when you browse manually. If the unavailable page remains, stop and ask the SAP administrator to check access; the bot now also stops when it recognises that page.
+
 Before the first probe, open Edge manually and confirm that:
 - The SAP portal is listed under **edge://settings/defaultBrowser** under **Internet Explorer mode pages**, or is included in the applicable enterprise site list.
 - IE mode is enabled according to your organisation's Edge policy.
