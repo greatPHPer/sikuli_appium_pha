@@ -8,6 +8,7 @@ internal sealed class BotConfig
 {
     public string CredentialFileName { get; set; } = "Chennai_HMIURL_t00e13.txt";
     public string EdgeExecutablePath { get; set; } = "";
+    public string IeDriverDirectory { get; set; } = "drivers";
     public string OutputDirectory { get; set; } = "%USERPROFILE%\\SapWorkDir";
     public string Supplier { get; set; } = "T00E";
     public string PlanningDate { get; set; } = "today";
@@ -70,6 +71,9 @@ internal sealed class BotConfig
         if (string.IsNullOrWhiteSpace(CredentialFileName) ||
             !Path.GetFileName(CredentialFileName).Equals(CredentialFileName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("credentialFileName must be a filename only, not a path.");
+
+        if (string.IsNullOrWhiteSpace(IeDriverDirectory))
+            throw new InvalidOperationException("ieDriverDirectory cannot be empty.");
 
         if (string.IsNullOrWhiteSpace(Supplier))
             throw new InvalidOperationException("supplier cannot be empty.");
