@@ -58,7 +58,7 @@ If the file is missing, malformed, or the number of open File Explorer folders i
 
 Before running the bot, confirm that the SAP portal URL opens normally when browsing manually in Edge and that the site is configured for IE mode by your organisation's Edge site list/policy.
 
-The bot does not change Edge's IE-mode policy, enterprise site list, browser security zones, or Protected Mode settings. It does not use remote-debugging flags. It launches Edge with the portal URL, then attaches Selenium's Internet Explorer Driver to Edge IE mode using the documented `AttachToEdgeChrome` and `EdgeExecutablePath` options.
+The bot does not change Edge's IE-mode policy, enterprise site list, browser security zones, or Protected Mode settings. It does not use remote-debugging flags. Selenium's Internet Explorer Driver launches the Edge IE-mode session using the documented `AttachToEdgeChrome` and `EdgeExecutablePath` options; the bot then navigates that controlled session to the portal URL. Edge is not launched separately before the WebDriver session.
 
 If IEDriver reports inconsistent Protected Mode settings, the bot stops and explains that the security-zone configuration must be reviewed by the IT/SAP administrator. It deliberately does not enable the unstable `ignoreProtectedModeSettings` workaround.
 
@@ -68,7 +68,7 @@ Do not run --probe or --execute while the portal is showing "Temparary Unavailab
 
 The demonstrated report workflow is:
 
-1. Open the portal URL from file line 1 in Edge IE mode.
+1. Start the IEDriver-controlled Edge IE-mode browser and navigate its WebDriver session to the portal URL from file line 1.
 2. The bot reads the username and password from lines 2 and 3, fills the SAP login form (`logonuidfield` and `logonpassfield`), and submits `uidPasswordLogon` once. It waits for the authenticated SAP home page and stops if login is not confirmed.
 3. Open **Materials & Production (HTML)** → **Supplier Procurement (H)** → **Display Sub-Daily Requirements (H)**.
 4. Run the report for each demonstrated plant using supplier **T00E**, the planning date, the plant-specific version, **Timely**, and **Plant Wise**.
@@ -120,8 +120,8 @@ The bot will:
 
 1. Resolve the one open File Explorer folder.
 2. Read the portal URL, username, and password from lines 1–3 of the file.
-3. Start Edge with the portal URL using the user's existing Edge profile and IE-mode site configuration.
-4. Attach Selenium Internet Explorer Driver to the Edge IE-mode tab.
+3. Start Selenium Internet Explorer Driver with the Edge IE-mode options. IEDriver launches the controlled Edge session.
+4. Navigate the WebDriver session to the SAP portal URL and verify that the controlled browser is at the SAP host.
 5. If the SAP login form is displayed, fill the two credential fields from lines 2 and 3 and submit once. If a valid authenticated session is already active, skip login.
 6. Wait for the authenticated SAP home page and write visible DOM control metadata to `artifacts\\selenium-dom-diagnostic.txt`.
 
@@ -181,7 +181,7 @@ The build output EXE is:
 
 The first probe writes `artifacts\\selenium-dom-diagnostic.txt`. It lists visible element tags, types, IDs, names, titles, roles and ARIA labels. It never reads textbox values or passwords.
 
-The bot uses Selenium DOM interactions and recursively checks nested frames for report controls. It waits for document readiness and expected page/control states before continuing. It uses a fixed configurable pause after UI changes for rendering and reliability. It is not designed to bypass site security or bot-detection controls.
+The bot uses Selenium DOM interactions and recursively checks nested frames for report controls. IEDriver owns the Edge IE-mode session; the bot does not pre-launch an unrelated Edge window. It waits for document readiness and expected page/control states before continuing. It uses a fixed configurable pause after UI changes for rendering and reliability. It is not designed to bypass site security or bot-detection controls.
 
 SAP WebGUI/ITS pages can vary by portal configuration. The login DOM has been inspected from IEChooser, but the report selection and result DOM still need to be verified on the target machine. The Java Save In dialog continues to use the existing native Windows dialog automation.
 
